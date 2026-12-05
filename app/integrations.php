@@ -3824,8 +3824,9 @@ function app_glpi_parse_base_url(string $url): ?array
         $host = '[' . trim($host, '[]') . ']';
     }
     $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
+    $scheme = strtolower((string) $parts['scheme']);
     return [
-        'origin' => strtolower((string) $parts['scheme']) . '://' . $host . $port,
+        'origin' => $scheme . '://' . $host . $port,
         'path' => rtrim((string) ($parts['path'] ?? ''), '/'),
     ];
 }
