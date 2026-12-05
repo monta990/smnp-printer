@@ -3908,7 +3908,11 @@ function app_diagnose_glpi_legacy_v1(array $config, callable $httpRequest): arra
     try {
         $initResponse = $httpRequest($base . '/initSession', 'GET', $initHeaders);
         $initJson = $initResponse['json'] ?? null;
-        if ((int) ($initResponse['status'] ?? 0) < 200 || (int) ($initResponse['status'] ?? 0) >= 300 || !is_array($initJson) || empty($initJson['session_token'])) {
+        if (is_array($initJson) && !empty($initJson['session_token'])) {
+            // Keep even a token returned with an unusual HTTP status so finally can close it.
+            $sessionToken = (string) $initJson['session_token'];
+        }
+        if ((int) ($initResponse['status'] ?? 0) < 200 || (int) ($initResponse['status'] ?? 0) >= 300 || $sessionToken === '') {
             $safeMessage = app_glpi_safe_message($initResponse);
             $responseText = (string) ($initResponse['body'] ?? '') . ' ' . json_encode($initJson, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
             if (str_contains($responseText, 'ERROR_WRONG_APP_TOKEN_PARAMETER')) {
@@ -6564,11 +6568,14 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
         }
         $initResponse = $request($base . '/initSession', 'GET', $initHeaders);
         $initJson = $initResponse['json'] ?? null;
-        if ((int) ($initResponse['status'] ?? 0) < 200 || (int) ($initResponse['status'] ?? 0) >= 300 || !is_array($initJson) || empty($initJson['session_token'])) {
+        if (is_array($initJson) && !empty($initJson['session_token'])) {
+            // Capture immediately so the finally block can clean up an issued token on an error response.
+            $sessionToken = (string) $initJson['session_token'];
+        }
+        if ((int) ($initResponse['status'] ?? 0) < 200 || (int) ($initResponse['status'] ?? 0) >= 300 || $sessionToken === '') {
             $safe = app_glpi_safe_message($initResponse);
             return $fail('No se pudo iniciar sesión en GLPI', $safe, array_merge($checks, [app_diag_check('Autenticación GLPI V1', 'error', $safe)]));
         }
-        $sessionToken = (string) $initJson['session_token'];
         $headers = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $sessionToken];
         if ($appToken !== '') {
             $headers[] = 'App-Token: ' . $appToken;
@@ -7827,14 +7834,16 @@ function app_glpi_link_existing_unreachable_ticket(array $config, int $ticketId,
     try {
         $userToken = app_decrypt_secret($userCipher);
         if ($appCipher !== '') $appToken = app_decrypt_secret($appCipher);
-        $initHeaders = ['Accept: application/json', 'Authorization: user_token ' . $userToken];
+        $initHeaders = ['Accept: application/json', 'Content-Type: application/json', 'Authorization: user_token ' . $userToken];
         if ($appToken !== '') $initHeaders[] = 'App-Token: ' . $appToken;
         $init = $request($base . '/initSession', 'GET', $initHeaders);
         $json = $init['json'] ?? null;
-        if (!app_glpi_sync_response_ok($init) || !is_array($json) || empty($json['session_token'])) {
+        if (is_array($json) && !empty($json['session_token'])) {
+            $sessionToken = (string) $json['session_token'];
+        }
+        if (!app_glpi_sync_response_ok($init) || $sessionToken === '') {
             return ['success' => false, 'message' => 'No se pudo iniciar sesión para completar la relación: ' . app_glpi_safe_message($init)];
         }
-        $sessionToken = (string) $json['session_token'];
         $headers = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $sessionToken];
         if ($appToken !== '') $headers[] = 'App-Token: ' . $appToken;
         $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
@@ -7876,16 +7885,18 @@ function app_glpi_create_unreachable_incident(
         if ($appTokenCipher !== '') {
             $appToken = app_decrypt_secret($appTokenCipher);
         }
-        $initHeaders = ['Accept: application/json', 'Authorization: user_token ' . $userToken];
+        $initHeaders = ['Accept: application/json', 'Content-Type: application/json', 'Authorization: user_token ' . $userToken];
         if ($appToken !== '') {
             $initHeaders[] = 'App-Token: ' . $appToken;
         }
         $init = $request($base . '/initSession', 'GET', $initHeaders);
         $initJson = $init['json'] ?? null;
-        if (!app_glpi_sync_response_ok($init) || !is_array($initJson) || empty($initJson['session_token'])) {
+        if (is_array($initJson) && !empty($initJson['session_token'])) {
+            $sessionToken = (string) $initJson['session_token'];
+        }
+        if (!app_glpi_sync_response_ok($init) || $sessionToken === '') {
             return ['success' => false, 'retryable' => true, 'message' => 'No se pudo iniciar sesión para registrar la incidencia: ' . app_glpi_safe_message($init)];
         }
-        $sessionToken = (string) $initJson['session_token'];
         $headers = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $sessionToken];
         if ($appToken !== '') {
             $headers[] = 'App-Token: ' . $appToken;
@@ -8039,27 +8050,45 @@ function app_glpi_process_unreachable_alert(PDO $db, array $config, array $local
     // If a ticket from a previous outage is still open, reuse it instead of creating duplicates.
     if ($ticketId !== null) {
         $terminal = null;
+        $sessionBase = trim((string) ($config['legacy_api_base'] ?? $config['api_base'] ?? ''));
+        $sessionToken = '';
+        $sessionAppToken = '';
+        $sessionRequest = $httpRequest ?? static fn (string $url, string $method, array $headers = [], ?string $body = null): array => app_http_request($url, $method, $headers, $body);
         try {
-            $base = trim((string) ($config['legacy_api_base'] ?? $config['api_base'] ?? ''));
             $userCipher = (string) ($config['legacy_user_token_enc'] ?? '');
-            if ($base !== '' && $userCipher !== '') {
+            if ($sessionBase !== '' && $userCipher !== '') {
                 $user = app_decrypt_secret($userCipher);
-                $app = (string) ($config['legacy_app_token_enc'] ?? '') !== '' ? app_decrypt_secret((string) $config['legacy_app_token_enc']) : '';
-                $headersInit = ['Accept: application/json', 'Authorization: user_token ' . $user];
-                if ($app !== '') $headersInit[] = 'App-Token: ' . $app;
-                $request = $httpRequest ?? static fn (string $url, string $method, array $headers = [], ?string $body = null): array => app_http_request($url, $method, $headers, $body);
-                $init = $request($base . '/initSession', 'GET', $headersInit);
+                $sessionAppToken = (string) ($config['legacy_app_token_enc'] ?? '') !== ''
+                    ? app_decrypt_secret((string) $config['legacy_app_token_enc'])
+                    : '';
+                $headersInit = ['Accept: application/json', 'Content-Type: application/json', 'Authorization: user_token ' . $user];
+                if ($sessionAppToken !== '') $headersInit[] = 'App-Token: ' . $sessionAppToken;
+                $init = $sessionRequest($sessionBase . '/initSession', 'GET', $headersInit);
                 $json = $init['json'] ?? null;
-                if (app_glpi_sync_response_ok($init) && is_array($json) && !empty($json['session_token'])) {
-                    $session = (string) $json['session_token'];
-                    $headers = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $session];
-                    if ($app !== '') $headers[] = 'App-Token: ' . $app;
-                    $terminal = app_glpi_consumable_ticket_is_terminal($request, $base, $headers, $ticketId);
-                    try { $request($base . '/killSession', 'GET', $headers); } catch (Throwable) {}
+                // Retain any issued token before checking the full response so finally
+                // can close the server session even if a later validation step fails.
+                if (is_array($json) && !empty($json['session_token'])) {
+                    $sessionToken = (string) $json['session_token'];
+                }
+                if (app_glpi_sync_response_ok($init) && $sessionToken !== '') {
+                    $headers = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $sessionToken];
+                    if ($sessionAppToken !== '') $headers[] = 'App-Token: ' . $sessionAppToken;
+                    $terminal = app_glpi_consumable_ticket_is_terminal($sessionRequest, $sessionBase, $headers, $ticketId);
                 }
             }
         } catch (Throwable) {
             // An uncertain status check never justifies duplicating an existing ticket.
+        } finally {
+            if ($sessionToken !== '' && $sessionBase !== '') {
+                $killHeaders = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $sessionToken];
+                if ($sessionAppToken !== '') $killHeaders[] = 'App-Token: ' . $sessionAppToken;
+                try {
+                    $sessionRequest($sessionBase . '/killSession', 'GET', $killHeaders);
+                } catch (Throwable) {
+                    // GLPI expires abandoned sessions server-side if cleanup cannot reach it.
+                }
+            }
+            unset($user, $sessionToken, $sessionAppToken);
         }
         if ($terminal === true) {
             $ticketId = null;

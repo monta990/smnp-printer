@@ -30,3 +30,12 @@
 - Un timeout SNMP puede deberse a que el equipo está apagado, pero también a credenciales SNMP incorrectas, filtrado UDP/161 o pérdida temporal de red. El programa no puede distinguir automáticamente todas esas causas.
 - Los históricos `PrinterLog`, contadores, consumibles y catálogo nativo de GLPI no se eliminan ni reescriben al retirar el plugin anterior.
 - El ZIP no contiene base de datos, `storage/.application-key`, credenciales ni secretos locales. Durante el despliegue debe conservarse el directorio `storage` existente.
+
+
+## SMNP Printer 1.1.57 validation update
+
+- Application version: 1.1.57. SQLite schema target: 11; no new migration.
+- Added a dedicated GLPI REST API V1 session-lifecycle regression test covering the five session-managed entry points, token capture before response validation, cleanup for the previous-ticket status lookup, and reuse of the primary sync session for consumable alerts.
+- Added navigation/icon regression coverage for Home placement, non-clickable branding, SVG helper/styles, and preservation of icons when JavaScript changes button labels.
+- Local preparation previously passed the PHP syntax check, JavaScript syntax check, session-lifecycle assertions, navigation/icon assertions, and ZIP integrity/content checks. Full PHP/SNMP suite and packaging are to be confirmed by the GitHub Actions run attached to the release PR.
+- No live GLPI server, IIS deployment, or physical printer test is claimed by these source-level checks.

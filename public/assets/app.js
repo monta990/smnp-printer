@@ -55,6 +55,30 @@
     return element;
   }
 
+  function setButtonIcon(button, label) {
+    var namespace = 'http://www.w3.org/2000/svg';
+    var icon = document.createElementNS(namespace, 'svg');
+    var path = document.createElementNS(namespace, 'path');
+    icon.setAttribute('class', 'ui-icon button-icon');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('fill', 'none');
+    icon.setAttribute('stroke', 'currentColor');
+    icon.setAttribute('stroke-width', '1.8');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    icon.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', 'M8 7h12v14H8zM4 17V3h12v4M11 11h6m-6 4h6');
+    icon.appendChild(path);
+    button.replaceChildren(icon, document.createTextNode(label));
+  }
+
+  function setButtonLabel(button, label) {
+    var icon = button.querySelector('.button-icon');
+    button.replaceChildren();
+    if (icon) button.appendChild(icon);
+    button.appendChild(document.createTextNode(label));
+  }
+
   function fallbackCopyText(text, referenceElement) {
     if (!document.body || typeof document.execCommand !== 'function') return false;
     var previousFocus = document.activeElement;
@@ -175,6 +199,7 @@
     panel.appendChild(textarea);
 
     var retryButton = textElement('button', 'button small secondary diag-copy-retry', 'Copiar texto');
+    setButtonIcon(retryButton, 'Copiar texto');
     retryButton.type = 'button';
     retryButton.addEventListener('click', function () {
       var copied = false;
@@ -214,12 +239,13 @@
     var badge = textElement('span', 'status ' + (data.success ? 'active' : 'inactive'), data.success ? 'Correcto' : 'Revisar');
     heading.appendChild(badge);
     var copyButton = textElement('button', 'button small secondary diag-copy-button', 'Copiar todos los datos');
+    setButtonIcon(copyButton, 'Copiar todos los datos');
     copyButton.type = 'button';
     var copyStatus = textElement('span', 'diag-copy-status', '');
     copyStatus.setAttribute('role', 'status');
     copyStatus.setAttribute('aria-live', 'polite');
     copyButton.addEventListener('click', function () {
-      copyButton.textContent = 'Copiando…';
+      setButtonLabel(copyButton, 'Copiando…');
       copyStatus.textContent = '';
       var oldFallback = target.querySelector('.diag-copy-fallback');
       if (oldFallback) oldFallback.remove();
@@ -227,15 +253,15 @@
       copyButton.disabled = true;
       copyTask.then(function (result) {
         if (result.copied) {
-          copyButton.textContent = 'Datos copiados';
+          setButtonLabel(copyButton, 'Datos copiados');
           copyStatus.textContent = 'Se copiaron todos los datos del diagnóstico.';
         } else {
-          copyButton.textContent = 'Seleccionar datos';
+          setButtonLabel(copyButton, 'Seleccionar datos');
           copyStatus.textContent = 'El navegador no permitió copiar automáticamente. Puedes copiar el texto seleccionado abajo.';
           showManualCopyFallback(target, result.content, copyButton, copyStatus);
         }
       }).catch(function () {
-        copyButton.textContent = 'Seleccionar datos';
+        setButtonLabel(copyButton, 'Seleccionar datos');
         copyStatus.textContent = 'No fue posible acceder al portapapeles. Se muestra una copia manual abajo.';
         showManualCopyFallback(target, 'SMNP Printer — Datos completos del diagnóstico\n' + JSON.stringify(data, null, 2), copyButton, copyStatus);
       }).finally(function () {
@@ -932,7 +958,7 @@
       var originalText = button.textContent;
       var requestedPrinterId = extra && extra.printer_id ? String(extra.printer_id) : null;
       button.disabled = true;
-      button.textContent = action === 'sync_glpi' ? 'Sincronizando…' : 'Probando…';
+      setButtonLabel(button, action === 'sync_glpi' ? 'Sincronizando…' : 'Probando…');
       target.replaceChildren(textElement('div', 'empty-diagnostic', action === 'sync_glpi' ? 'Consultando SNMP, verificando la serie exacta y sincronizando contador y consumibles compatibles con GLPI…' : 'Ejecutando diagnóstico. Esta operación puede tardar varios segundos…'));
 
       var body = new URLSearchParams();
@@ -964,7 +990,7 @@
         appendDiagnostic(target, {success: false, title: 'Error de comunicación', summary: error.message || 'No fue posible completar el diagnóstico.'});
       }).finally(function () {
         button.disabled = false;
-        button.textContent = originalText;
+        setButtonLabel(button, originalText);
       });
     }
 
@@ -1041,21 +1067,21 @@
     }
 
     function copyBulkData(payload, button, status) {
-      button.textContent = 'Copiando…';
+      setButtonLabel(button, 'Copiando…');
       var copyTask = copyDiagnosticPayload(payload, button);
       button.disabled = true;
       copyTask.then(function (result) {
         if (result.copied) {
-          button.textContent = 'Reporte copiado';
+          setButtonLabel(button, 'Reporte copiado');
           status.textContent = 'Se copiaron los resultados completos de todas las impresoras.';
         } else {
-          button.textContent = 'Seleccionar reporte';
+          setButtonLabel(button, 'Seleccionar reporte');
           status.textContent = 'El navegador bloqueó el portapapeles; se mostrará el texto completo para copiar manualmente.';
           showManualCopyFallback(bulkSyncStatus, result.content, button, status);
         }
       }).catch(function () {
         var content = 'SMNP Printer — Reporte de sincronización global\n' + JSON.stringify(payload, null, 2);
-        button.textContent = 'Seleccionar reporte';
+        setButtonLabel(button, 'Seleccionar reporte');
         status.textContent = 'No fue posible copiar automáticamente. Se muestra el reporte para copiar manualmente.';
         showManualCopyFallback(bulkSyncStatus, content, button, status);
       }).finally(function () { button.disabled = false; });
@@ -1170,6 +1196,7 @@
       var copyRow = document.createElement('div');
       copyRow.className = 'bulk-sync-copy-row';
       var copyOne = textElement('button', 'button small secondary', 'Copiar detalle');
+      setButtonIcon(copyOne, 'Copiar detalle');
       copyOne.type = 'button';
       var copyOneStatus = textElement('span', 'diag-copy-status', '');
       copyOne.addEventListener('click', function () {
@@ -1242,6 +1269,7 @@
         var progress = textElement('strong', '', 'Preparando sincronización de ' + targets.length + ' impresoras…');
         var summaryLine = textElement('p', 'bulk-sync-final-summary', '');
         var copyAll = textElement('button', 'button small secondary', 'Copiar reporte completo');
+        setButtonIcon(copyAll, 'Copiar reporte completo');
         copyAll.type = 'button';
         copyAll.disabled = true;
         var copyAllStatus = textElement('span', 'diag-copy-status', '');
@@ -1274,7 +1302,7 @@
             copyBulkData({title: 'Reporte completo de sincronización global', success: failed === 0, succeeded: succeeded, failed: failed, total: actualTotal, api_mode: 'legacy_v1', printers: bulkResults}, copyAll, copyAllStatus);
           });
           bulkSyncButton.disabled = false;
-          bulkSyncButton.textContent = originalLabel;
+          setButtonLabel(bulkSyncButton, originalLabel);
           previousRowStates.forEach(function (entry) { entry.button.disabled = entry.disabled; });
           bulkSyncRunning = false;
         }
@@ -1311,7 +1339,7 @@
           failed = Number(payload.failed || 0);
           progress.textContent = 'Procesadas ' + pollOffset + ' de ' + actualTotal + ' impresoras. API REST V1.';
           summaryLine.textContent = 'Correctas: ' + succeeded + ' · Con error: ' + failed + '. Cada resultado aparece al confirmarse en el historial local; el servidor continúa con la siguiente impresora.';
-          bulkSyncButton.textContent = pollOffset + '/' + actualTotal + ' sincronizadas…';
+          setButtonLabel(bulkSyncButton, pollOffset + '/' + actualTotal + ' sincronizadas…');
           copyAll.disabled = bulkResults.filter(Boolean).length === 0;
           return true;
         }

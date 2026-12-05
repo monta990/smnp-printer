@@ -99,6 +99,13 @@ button, input, select, textarea { color: inherit; }
 .button.danger-ghost:hover { background: var(--danger-bg); }
 .button.small { min-height: 30px; padding: 6px 9px; font-size: 12px; }
 .button.full { width: 100%; margin-top: 5px; }
+.user-chip { display: inline-flex; align-items: center; gap: 7px; }
+.user-chip-icon { width: 15px; height: 15px; }
+.ui-icon { width: 16px; height: 16px; display: inline-block; flex: 0 0 auto; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.button-icon { width: 15px; height: 15px; }
+.button.small .ui-icon { width: 14px; height: 14px; }
+.theme-control .theme-icon { width: 17px; height: 17px; }
+
 .inline-form { display: inline-flex; margin: 0; }
 .theme-control { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text-muted); }
 .theme-control .theme-icon { font-size: 15px; line-height: 1; }

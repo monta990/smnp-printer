@@ -2,7 +2,20 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.55:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.57:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.57 - 2026-12-05
+
+- Se reforzó el ciclo de sesiones GLPI REST API V1: las operaciones independientes cierran la sesión desde `finally`, incluso ante retornos tempranos, errores de transporte y excepciones.
+- Se conserva el `session_token` inmediatamente después de recibir la respuesta de `initSession`, antes de validar su estado HTTP, para intentar cerrar una sesión que GLPI haya emitido junto con una respuesta anómala.
+- Se añadieron encabezados JSON en todas las inicializaciones y cierres de sesión auxiliares. La consulta del estado de tickets anteriores también garantiza `killSession` mediante `finally`.
+- Las alertas de consumibles continúan reutilizando la sesión de sincronización principal. No se cambia el contrato REST V1 ni el esquema SQLite (permanece en 11).
+
+## 1.1.56 - 2026-12-05
+
+- Se añadió el botón **Inicio** entre el selector de tema y Configuración. El logotipo dejó de funcionar como enlace de navegación.
+- Se incorporaron iconos SVG a la navegación, operaciones con impresoras, perfiles SNMP, integración GLPI, diagnósticos, formularios y acciones de sesión.
+- Los iconos se mantienen alineados mediante estilos SVG accesibles y adaptables al tema.
 
 ## 1.1.55 - 2026-12-05
 

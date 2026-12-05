@@ -115,6 +115,15 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
       element.textContent = text == null ? '' : String(text);
       return element;
     },
+    // The copied helper under test calls the production button-icon helpers.
+    // Clipboard behavior is isolated here, so these stubs keep the test harness DOM small.
+    setButtonIcon(button, label) {
+      button.iconLabel = label;
+      button.textContent = label;
+    },
+    setButtonLabel(button, label) {
+      button.textContent = label;
+    },
   };
   vm.runInNewContext(helpers + '\nthis.copyDiagnosticPayload = copyDiagnosticPayload; this.showManualCopyFallback = showManualCopyFallback;', context);
   return {context, document, target, copyButton};
