@@ -3820,18 +3820,21 @@ function app_glpi_parse_base_url(string $url): ?array
         return null;
     }
 
-    // Preserve the URL authority exactly as parsed instead of reconstructing it.
-    // This supports private IPv4/IPv6 addresses, ports and internal path prefixes.
     $scheme = strtolower((string) $parts['scheme']);
-    $host = (string) $parts['host'];
+    $host = strtolower((string) $parts['host']);
     if ($host === '' || preg_match('/[\\x00-\\x20\\x7f]/', $host) === 1) {
         return null;
     }
-    $authorityHost = str_contains($host, ':') ? '[' . trim($host, '[]') . ']' : strtolower($host);
+    // parse_url() returns IPv6 literals without brackets.
+    $authorityHost = str_contains($host, ':') ? '[' . trim($host, '[]') . ']' : $host;
     $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
+    $path = rtrim((string) ($parts['path'] ?? ''), '/');
+
+    // Build the origin from the original URL authority rather than reparsing
+    // an already-normalized URL. Preserve private LAN addresses and path prefixes.
     return [
         'origin' => $scheme . '://' . $authorityHost . $port,
-        'path' => rtrim((string) ($parts['path'] ?? ''), '/'),
+        'path' => $path,
     ];
 }
 
