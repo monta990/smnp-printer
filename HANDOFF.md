@@ -445,9 +445,9 @@ The uploaded files did not include redacted production GLPI response bodies, the
 - HTTP and SNMP paths were exercised with simulated transports. No live GLPI endpoint or Zebra printer was contacted; no Windows Server/IIS production test was performed.
 
 
-## Current handoff — SMNP Printer 1.1.57
+## Current handoff — SMNP Printer 1.1.58
 
-- Current application version: 1.1.57. SQLite schema target: 11; this release does not introduce a database migration.
+- Current application version: 1.1.58. SQLite schema target: 11; this release does not introduce a database migration.
 - The top navigation now includes an explicit Home control between the theme picker and Settings. The brand mark is informational rather than a link. SVG icons identify the main navigation, printer operations, profile forms, diagnostics, and session actions.
 - Dynamic JavaScript button labels preserve their existing SVG icon while changing to progress, success, or recovery text.
 - GLPI integration remains native REST API V1 only. Independently managed sessions capture any issued Session-Token as soon as the response is received and attempt `killSession` in `finally`; cleanup failures do not overwrite the operation result.
@@ -456,11 +456,12 @@ The uploaded files did not include redacted production GLPI response bodies, the
 - No pull request has been merged as part of this handoff; the release branch is intended for review and validation before merge.
 
 
-## 1.1.57 – GLPI transport compatibility follow-up
+## 1.1.58 – GLPI transport compatibility
 
 - GLPI REST API V1 accepts both HTTP and HTTPS. HTTP supports isolated/offline LAN deployments without certificates and displays a transport warning because GLPI tokens are not encrypted in transit.
 - HTTPS retains cURL TLS peer and hostname verification. Redirects remain disabled; certificate checks are not globally bypassed.
 - Incident creation and existing-ticket relationship recovery validate and normalize the configured V1 URL before transmitting credentials.
 - Regression coverage includes HTTP LAN URL normalization, HTTPS validation behavior, an HTTP warning diagnostic and rejection of unsupported schemes.
 - README deployment guidance now documents HTTP-only internal environments and keeps HTTPS as the preferred transport.
-- CI is running for the updated PR head; no claim of live GLPI/IIS validation is made.
+- Application version was incremented to 1.1.58; SQLite schema remains 11 and no migration is required.
+- GitHub Actions passed all four jobs on the release commit: PHP 8.6 full regression suite, mocked SNMP suite, Node.js browser assets and deployment-package/repository hygiene. No live GLPI/IIS validation is claimed.

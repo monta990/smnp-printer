@@ -2,7 +2,15 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.57:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.58:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.58 - 2026-12-05
+
+- Se habilitó el uso de GLPI REST API V1 mediante HTTP y HTTPS. HTTP permite instalaciones locales aisladas que no cuentan con Internet ni infraestructura de certificados; la prueba de conexión muestra una advertencia explícita porque los tokens viajan sin cifrado de transporte.
+- HTTPS conserva la validación del certificado TLS y del nombre del servidor mediante cURL. No se desactiva la verificación TLS y los redireccionamientos continúan bloqueados.
+- Se reforzó la validación de URL antes de crear incidencias por impresoras inaccesibles o recuperar relaciones `Item_Ticket`. Se preservan hosts privados IPv4/IPv6, puertos y prefijos de instalación como `/glpi`.
+- Se añadieron regresiones para normalización HTTP/HTTPS, direcciones IP locales, prefijos de instalación, advertencia de transporte HTTP y rechazo de esquemas no admitidos.
+- Esquema SQLite: 11; no requiere migración.
 
 ## 1.1.57 - 2026-12-05
 
