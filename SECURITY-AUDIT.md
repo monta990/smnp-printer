@@ -1,0 +1,43 @@
+# Security audit – SMNP Printer
+
+Audit scope: source at PR #2 head before this commit. This is a focused application security review, not a certification or penetration test.
+
+## Confirmed finding addressed in this commit
+
+### SEC-01 – GLPI credentials could be sent over plain HTTP
+- **Severity:** High
+- **Evidence:** the GLPI V1 URL validator accepted both HTTP and HTTPS; the integration sends the User Token and optional App-Token in HTTP headers.
+- **Impact:** a network observer on the path could capture reusable GLPI credentials when an HTTP endpoint was configured.
+- **Correction:** GLPI V1 endpoint validation now accepts HTTPS only. HTTP is rejected before any request is made, including diagnostic requests. TLS peer and hostname verification remain enabled in cURL.
+- **Regression coverage:** `tests/glpi-api-modes-test.php` verifies that HTTP is rejected by both URL normalization and diagnostic validation.
+- **Operational note:** configure a valid HTTPS endpoint and a certificate trusted by the PHP/IIS runtime before upgrading. Do not work around certificate errors by disabling verification.
+
+## Confirmed or plausible findings retained for follow-up
+
+These items are recorded as audit findings, not as corrected vulnerabilities. They require separate implementation and regression coverage.
+
+| ID | Severity | Finding | Status / next action |
+|---|---|---|---|
+| SEC-02 | Medium | Login throttling is stored in the PHP session (`login_attempts`, `login_locked_until`). A new session can obtain a fresh counter. | Open. Implement persistent, time-windowed throttling keyed by normalized account and source address, with bounded retention and no permanent account lockout. |
+| SEC-03 | Medium | First-administrator setup is exposed whenever the users table is empty. | Open. Ensure setup is race-safe and restrict initial provisioning (for example, a one-time setup secret or controlled deployment-only provisioning). |
+| SEC-04 | Medium | Session cookie Secure detection relies on the direct HTTPS server variables. Reverse-proxy deployments need an explicit trusted-proxy design; forwarded headers must not be trusted from arbitrary clients. | Open. Document supported IIS termination topology and test secure-cookie behavior. Enable HSTS only when HTTPS is guaranteed for the host. |
+| SEC-05 | Medium / context-dependent | Administrators can configure a GLPI destination URL; there is no explicit destination allowlist. | Needs threat-model validation. The application legitimately connects to private GLPI servers, so blanket blocking of private IP ranges would break supported deployments. Restrict configuration access and consider an administrator-managed allowlist if deployment topology permits. |
+| SEC-06 | Deployment risk | Encryption-key confidentiality depends on NTFS ACLs for `storage/.application-key`; PHP chmod does not enforce Windows ACLs. | Open. Verify the deployed directory is outside the web root and grant Modify only to the dedicated IIS Application Pool identity and authorized administrators. |
+| SEC-07 | Low / Medium | GitHub Actions dependencies use mutable action tags. | Open. Pin third-party actions to reviewed full commit SHAs and keep workflow permissions minimal. |
+
+## Existing controls observed during source review
+
+- Passwords are hashed with Argon2id where available.
+- CSRF tokens are checked with `hash_equals`.
+- Session cookies are HttpOnly and SameSite=Lax; strict session mode and cookie-only sessions are enabled.
+- The application emits a restrictive Content-Security-Policy in its front controller.
+- GLPI cURL requests verify TLS peer and hostname and do not follow redirects.
+- SQLite statements inspected in the login and settings flows use prepared statements.
+- The deployment ZIP uses an explicit file allowlist and excludes runtime databases and the encryption key.
+
+## Validation status and limitations
+
+- The HTTPS regression assertions are added to the PHP test suite.
+- This commit does not claim that Semgrep, Gitleaks, Trivy, OWASP ZAP, or a penetration test has been run.
+- No live GLPI, IIS, reverse-proxy, or printer environment was available for this source review.
+- The open findings above must not be interpreted as resolved. Reassess them after their individual fixes and tests are merged.
