@@ -3819,14 +3819,18 @@ function app_glpi_parse_base_url(string $url): ?array
         || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
         return null;
     }
-    $host = strtolower((string) $parts['host']);
-    if (str_contains($host, ':')) {
-        $host = '[' . trim($host, '[]') . ']';
-    }
-    $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
+
+    // Preserve the URL authority exactly as parsed instead of reconstructing it.
+    // This supports private IPv4/IPv6 addresses, ports and internal path prefixes.
     $scheme = strtolower((string) $parts['scheme']);
+    $host = (string) $parts['host'];
+    if ($host === '' || preg_match('/[\\x00-\\x20\\x7f]/', $host) === 1) {
+        return null;
+    }
+    $authorityHost = str_contains($host, ':') ? '[' . trim($host, '[]') . ']' : strtolower($host);
+    $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
     return [
-        'origin' => $scheme . '://' . $host . $port,
+        'origin' => $scheme . '://' . $authorityHost . $port,
         'path' => rtrim((string) ($parts['path'] ?? ''), '/'),
     ];
 }
