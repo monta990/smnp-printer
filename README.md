@@ -162,8 +162,8 @@ La validación de cada entrega registra el runtime PHP realmente disponible en [
 ### Conectividad
 
 - Desde el servidor de SMNP Printer hacia las impresoras: UDP 161 o el puerto SNMP configurado.
-- Desde el servidor hacia GLPI: HTTPS y resolución DNS del servidor GLPI.
-- Certificados TLS de confianza para las conexiones HTTPS. No se debe desactivar la validación SSL para resolver errores de certificados.
+- Desde el servidor hacia GLPI: conectividad HTTP o HTTPS con el servidor GLPI y resolución DNS cuando corresponda.
+- Certificados TLS de confianza para conexiones HTTPS. HTTPS mantiene la validación del certificado; no desactives la validación SSL para resolver errores de confianza. HTTP no requiere certificado y debe limitarse a redes locales confiables.
 - Permiso de lectura y escritura para el Application Pool de IIS sobre el directorio `storage`.
 - Para automatización, la cuenta que ejecuta la tarea programada necesita los mismos permisos sobre `storage` y acceso de red a impresoras y GLPI.
 
@@ -180,7 +180,7 @@ Los permisos efectivos dependen de perfiles, entidades y reglas de acceso de la 
 3. Configura el Application Pool para usar PHP mediante FastCGI.
 4. Habilita las extensiones PHP indicadas en **Requisitos** y reinicia el Application Pool.
 5. Concede permiso **Modify** al usuario del Application Pool sobre `D:\WebApps\smnp-printer\storage`.
-6. Publica el sitio por HTTPS y limita su acceso a la red o usuarios administrativos que deban utilizarlo.
+6. Publica el sitio por HTTPS cuando sea posible y limita su acceso a la red o usuarios administrativos autorizados. El sitio puede operar en HTTP dentro de una LAN aislada cuando no exista infraestructura de certificados.
 7. Abre el sitio. En la primera ejecución se solicita crear la cuenta administradora. Después registra los perfiles SNMP y las impresoras.
 
 La base local se crea automáticamente en `storage/printers.sqlite`. La clave de cifrado se conserva en `storage/.application-key`.
@@ -200,7 +200,7 @@ Captura la IP, un nombre identificable y su ubicación. Selecciona el perfil SNM
 En **Configuración → GLPI**:
 
 1. Habilita la API REST nativa en GLPI y permite la autenticación mediante token externo.
-2. Configura la URL REST V1 usando HTTP o HTTPS, por ejemplo `http://glpi-servidor/glpi/api.php/v1` en una red local sin TLS o `https://glpi.ejemplo.com/api.php/v1` cuando haya HTTPS. En instalaciones con la ruta heredada también puede usarse `/apirest.php`. HTTP no cifra los tokens; úsalo únicamente en una red confiable.
+2. Configura la URL REST V1 usando HTTP o HTTPS, por ejemplo `http://glpi-servidor/glpi/api.php/v1` en una red local sin TLS o `http://glpi-servidor/glpi/api.php/v1` en una red local sin TLS o `https://glpi.ejemplo.com/api.php/v1` cuando haya HTTPS. En instalaciones con la ruta heredada también puede usarse `/apirest.php`. HTTP no cifra los tokens; úsalo únicamente en una red confiable.
 3. Captura el User Token del usuario técnico. Configura App-Token solo cuando el servidor GLPI lo requiera.
 4. Ejecuta **Probar conexión GLPI**. El resultado debe indicar que la autenticación y la lectura básica fueron correctas.
 5. Confirma que los activos de impresora ya existen en GLPI y que tienen serie; si se utilizará el mecanismo alternativo, prepara el campo `UUID` con la MAC validada del equipo.
@@ -246,7 +246,7 @@ Las migraciones locales no eliminan los activos, históricos, consumibles ni cat
 - Protección CSRF, cookies de sesión `HttpOnly`/`SameSite`, expiración por inactividad y bloqueo temporal tras intentos fallidos.
 - Los diagnósticos y reportes no deben mostrar credenciales ni frases secretas.
 - Las consultas de impresora son de solo lectura. La sincronización GLPI realiza únicamente las escrituras descritas en esta documentación sobre recursos nativos autorizados.
-- Mantén el sitio detrás de HTTPS y limita el acceso por red/perfil de IIS.
+- Prefiere HTTPS y limita el acceso por red/perfil de IIS. En entornos locales sin certificados puede utilizarse HTTP, considerando que las sesiones del navegador y los datos no estarán cifrados en tránsito.
 
 ## Base de datos y archivos importantes
 
