@@ -3825,14 +3825,16 @@ function app_glpi_parse_base_url(string $url): ?array
     if ($host === '' || preg_match('/[\\x00-\\x20\\x7f]/', $host) === 1) {
         return null;
     }
-    // parse_url() returns IPv6 literals without brackets.
+    // parse_url() omits brackets from IPv6 literals. Reconstruct only the
+    // authority; keep the parsed path as a separate value for normalization.
     $authorityHost = str_contains($host, ':') ? '[' . trim($host, '[]') . ']' : $host;
     $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
     $path = rtrim((string) ($parts['path'] ?? ''), '/');
 
-    // Build the origin from the original URL authority rather than reparsing
-    // an already-normalized URL. Preserve private LAN addresses and path prefixes.
     return [
+        'scheme' => $scheme,
+        'host' => $host,
+        'port' => $port,
         'origin' => $scheme . '://' . $authorityHost . $port,
         'path' => $path,
     ];
@@ -3862,7 +3864,7 @@ function app_validate_glpi_legacy_base_url(string $url): ?string
         }
         $path .= '/v1';
     }
-    return $parts['origin'] . $path;
+    return $parts['scheme'] . '://' . $parts['host'] . $parts['port'] . $path;
 }
 
 /** Validate the single supported GLPI REST V1 endpoint. */
