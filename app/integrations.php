@@ -3848,6 +3848,14 @@ function app_validate_glpi_legacy_base_url(string $url): ?string
         return null;
     }
     $path = $parts['path'];
+    // The URL may already be a canonical REST V1 endpoint. Keep its entire
+    // installation prefix; only strip a resource suffix after the V1 route.
+    if (preg_match('~^(.*?/api\\.php/v1)(?:/.*)?$~i', $path, $canonicalMatch) === 1) {
+        return $parts['scheme'] . '://' . $parts['host'] . $parts['port'] . $canonicalMatch[1];
+    }
+    if (preg_match('~^(.*?/apirest\\.php)(?:/.*)?$~i', $path, $legacyCanonicalMatch) === 1) {
+        return $parts['scheme'] . '://' . $parts['host'] . $parts['port'] . $legacyCanonicalMatch[1];
+    }
     if (preg_match('~(/api\.php/v1)(?:/.*)?$~i', $path, $legacyMatch) === 1) {
         $path = $legacyMatch[1];
     } elseif (preg_match('~(/apirest\.php)(?:/.*)?$~i', $path, $legacyMatch) === 1) {
