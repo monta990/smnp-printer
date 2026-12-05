@@ -3834,7 +3834,7 @@ function app_glpi_parse_base_url(string $url): ?array
 function app_validate_glpi_legacy_base_url(string $url): ?string
 {
     $parts = app_glpi_parse_base_url($url);
-    if ($parts === null || !str_starts_with(strtolower($parts['origin']), 'https://')) {
+    if ($parts === null) {
         return null;
     }
     $path = $parts['path'];
@@ -3863,10 +3863,13 @@ function app_glpi_validate_base(array $config): array
     $url = (string) ($config['legacy_api_base'] ?? $config['api_base'] ?? '');
     $normalized = app_validate_glpi_legacy_base_url($url);
     if ($normalized === null) {
-        return [null, [app_diag_check('URL API heredada V1', 'error', 'Configura una URL válida, por ejemplo https://glpi.midominio.com/api.php/v1 o /apirest.php.')]];
+        return [null, [app_diag_check('URL API REST V1', 'error', 'Configura una URL HTTP o HTTPS válida, por ejemplo http://glpi-servidor/glpi/api.php/v1 o https://glpi.midominio.com/api.php/v1.')]];
     }
+    $isHttps = str_starts_with(strtolower($normalized), 'https://');
     $checks = [
-        app_diag_check('Cifrado HTTPS', 'ok', 'La URL utiliza HTTPS y cURL validará el certificado TLS y el nombre del servidor.'),
+        $isHttps
+            ? app_diag_check('Transporte HTTPS', 'ok', 'La conexión utiliza HTTPS; cURL valida el certificado TLS y el nombre del servidor.')
+            : app_diag_check('Transporte HTTP', 'warning', 'La conexión utiliza HTTP sin cifrado. Úsala únicamente en una red local o de confianza; los tokens GLPI viajan sin protección de transporte.'),
     ];
     $checks[] = app_diag_check('Endpoint GLPI seleccionado', 'ok', $normalized);
     return [$normalized, $checks];
@@ -7823,8 +7826,9 @@ function app_glpi_link_existing_unreachable_ticket(array $config, int $ticketId,
     $base = trim((string) ($config['legacy_api_base'] ?? $config['api_base'] ?? ''));
     $userCipher = (string) ($config['legacy_user_token_enc'] ?? '');
     $appCipher = (string) ($config['legacy_app_token_enc'] ?? '');
+    $base = app_validate_glpi_legacy_base_url($base) ?? '';
     if ($base === '' || $userCipher === '' || $ticketId < 1 || $glpiPrinterId < 1) {
-        return ['success' => false, 'message' => 'Falta configuración o identificador para recuperar la relación Item_Ticket.'];
+        return ['success' => false, 'message' => 'Falta una URL REST V1 válida, credenciales o identificadores para recuperar la relación Item_Ticket.'];
     }
     $sessionToken = '';
     $appToken = '';
@@ -7871,8 +7875,9 @@ function app_glpi_create_unreachable_incident(
     $userTokenCipher = (string) ($config['legacy_user_token_enc'] ?? '');
     $appTokenCipher = (string) ($config['legacy_app_token_enc'] ?? '');
     $glpiPrinterId = (int) ($mapping['glpi_printer_id'] ?? 0);
+    $base = app_validate_glpi_legacy_base_url($base) ?? '';
     if ($base === '' || $userTokenCipher === '' || $glpiPrinterId < 1) {
-        return ['success' => false, 'retryable' => true, 'message' => 'Falta URL, User Token o una asociación verificada con el activo Printer de GLPI.'];
+        return ['success' => false, 'retryable' => true, 'message' => 'Falta una URL REST V1 válida, User Token o una asociación verificada con el activo Printer de GLPI.'];
     }
 
     $sessionToken = '';
