@@ -20,7 +20,13 @@ $indexSource = file_get_contents($root . '/public/index.php');
 $readmeSource = file_get_contents($root . '/README.md');
 $installTaskSource = file_get_contents($root . '/scripts/install-glpi-auto-sync-task.ps1');
 $assert(is_string($indexSource) && str_contains($indexSource, '<strong>SMNP Printer</strong>') && str_contains($indexSource, '<div class="brand-mark">SM</div>'), 'The application navigation and login branding must use the new product name/monogram.');
-$assert(is_string($readmeSource) && str_starts_with($readmeSource, '# SMNP Printer') && str_contains($readmeSource, '**Versión:** ' . APP_VERSION), 'The main documentation must use the new name and release version.');
+$assert(
+    is_string($readmeSource)
+    && str_starts_with($readmeSource, '# SMNP Printer')
+    && preg_match('/^\*\*Versión:\*\*/mi', $readmeSource) !== 1
+    && !str_contains($readmeSource, 'APP_VERSION'),
+    'The main documentation must present the product without embedding release metadata.'
+);
 $assert(is_string($installTaskSource) && str_contains($installTaskSource, '$TaskName = \'SMNP Printer - GLPI Auto Sync\''), 'The Windows task installer must use the new display name.');
 
 if (!function_exists('openssl_encrypt') || !function_exists('openssl_decrypt')) {
