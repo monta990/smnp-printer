@@ -454,3 +454,13 @@ The uploaded files did not include redacted production GLPI response bodies, the
 - Consumable alert processing reuses the authenticated printer-sync session. An earlier-ticket status lookup now has its own guaranteed cleanup path.
 - Regression coverage includes the GLPI V1 session lifecycle and navigation/icon behavior. CI selects the latest stable patch in PHP 8.6 and the latest stable Node.js release.
 - No pull request has been merged as part of this handoff; the release branch is intended for review and validation before merge.
+
+
+## 1.1.57 – GLPI transport compatibility follow-up
+
+- GLPI REST API V1 accepts both HTTP and HTTPS. HTTP supports isolated/offline LAN deployments without certificates and displays a transport warning because GLPI tokens are not encrypted in transit.
+- HTTPS retains cURL TLS peer and hostname verification. Redirects remain disabled; certificate checks are not globally bypassed.
+- Incident creation and existing-ticket relationship recovery validate and normalize the configured V1 URL before transmitting credentials.
+- Regression coverage includes HTTP LAN URL normalization, HTTPS validation behavior, an HTTP warning diagnostic and rejection of unsupported schemes.
+- README deployment guidance now documents HTTP-only internal environments and keeps HTTPS as the preferred transport.
+- CI is running for the updated PR head; no claim of live GLPI/IIS validation is made.
