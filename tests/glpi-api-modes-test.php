@@ -12,6 +12,12 @@ $check = static function (bool $condition, string $message) use (&$assertions): 
 };
 
 $cases = [
+    'http://glpi.example.test' => 'http://glpi.example.test/api.php/v1',
+    'http://glpi.example.test/' => 'http://glpi.example.test/api.php/v1',
+    'http://glpi.example.test/api.php' => 'http://glpi.example.test/api.php/v1',
+    'http://glpi.example.test/api.php/v1' => 'http://glpi.example.test/api.php/v1',
+    'http://10.10.20.15/glpi/api.php/v1' => 'http://10.10.20.15/glpi/api.php/v1',
+    'http://glpi.example.test:8080/helpdesk/apirest.php' => 'http://glpi.example.test:8080/helpdesk/apirest.php',
     'https://glpi.example.test' => 'https://glpi.example.test/api.php/v1',
     'https://glpi.example.test/' => 'https://glpi.example.test/api.php/v1',
     'https://glpi.example.test/api.php' => 'https://glpi.example.test/api.php/v1',
@@ -26,8 +32,12 @@ foreach ($cases as $input => $expected) {
     $check(app_validate_glpi_legacy_base_url($input) === $expected, 'V1 endpoint normalization failed for ' . $input);
 }
 $check(app_validate_glpi_legacy_base_url('javascript://glpi.example.test') === null, 'Non-HTTP schemes must be rejected.');
-$check(app_validate_glpi_legacy_base_url('http://glpi.example.test/api.php/v1') === null, 'Plain HTTP must be rejected because GLPI authentication tokens would otherwise be transmitted without transport encryption.');
-$check(app_glpi_validate_base(['legacy_api_base' => 'http://glpi.example.test/api.php/v1'])[0] === null, 'The GLPI diagnostic must refuse an unencrypted HTTP endpoint before sending credentials.');
+[$httpBase, $httpChecks] = app_glpi_validate_base(['legacy_api_base' => 'http://glpi.example.test/api.php/v1']);
+$check($httpBase === 'http://glpi.example.test/api.php/v1', 'The GLPI diagnostic must accept an explicitly configured HTTP endpoint for local networks.');
+$check(($httpChecks[0]['status'] ?? '') === 'warning', 'An HTTP GLPI endpoint must display a clear transport-security warning.');
+[$httpsBase, $httpsChecks] = app_glpi_validate_base(['legacy_api_base' => 'https://glpi.example.test/api.php/v1']);
+$check($httpsBase === 'https://glpi.example.test/api.php/v1' && ($httpsChecks[0]['status'] ?? '') === 'ok', 'HTTPS endpoints must remain supported with TLS verification enabled.');
+$check(app_validate_glpi_legacy_base_url('ftp://glpi.example.test/api.php') === null, 'Non-HTTP transport schemes must remain rejected.');
 $check(app_validate_glpi_legacy_base_url('https://user:pass@glpi.example.test/api.php') === null, 'URLs with embedded credentials must be rejected.');
 $check(app_glpi_validate_base(['legacy_api_base' => 'https://old.example.test/api.php/v3.0'])[0] === 'https://old.example.test/api.php/v1', 'A legacy saved V3 endpoint must normalize to its V1 endpoint during migration.');
 
