@@ -443,3 +443,14 @@ The uploaded files did not include redacted production GLPI response bodies, the
 - The Zebra MAC diagnostic displays all interfaces and clearly identifies the selected MAC only when exactly one interface IP equals the registered IP. Sync details display the verified MAC/UUID pair.
 - No SQLite schema change; schema remains 9. PHP lint and JavaScript checks are listed in the release validation report.
 - HTTP and SNMP paths were exercised with simulated transports. No live GLPI endpoint or Zebra printer was contacted; no Windows Server/IIS production test was performed.
+
+
+## Current handoff — SMNP Printer 1.1.57
+
+- Current application version: 1.1.57. SQLite schema target: 11; this release does not introduce a database migration.
+- The top navigation now includes an explicit Home control between the theme picker and Settings. The brand mark is informational rather than a link. SVG icons identify the main navigation, printer operations, profile forms, diagnostics, and session actions.
+- Dynamic JavaScript button labels preserve their existing SVG icon while changing to progress, success, or recovery text.
+- GLPI integration remains native REST API V1 only. Independently managed sessions capture any issued Session-Token as soon as the response is received and attempt `killSession` in `finally`; cleanup failures do not overwrite the operation result.
+- Consumable alert processing reuses the authenticated printer-sync session. An earlier-ticket status lookup now has its own guaranteed cleanup path.
+- Regression coverage includes the GLPI V1 session lifecycle and navigation/icon behavior. CI selects the latest stable patch in PHP 8.6 and the latest stable Node.js release.
+- No pull request has been merged as part of this handoff; the release branch is intended for review and validation before merge.

@@ -14,14 +14,14 @@ $assert = static function (bool $condition, string $message) use (&$assertions):
 };
 
 $assert(APP_NAME === 'SMNP Printer', 'The application name must be SMNP Printer.');
-$assert(APP_VERSION === '1.1.55', 'The application version must be 1.1.55.');
+$assert(APP_VERSION === '1.1.57', 'The application version must be 1.1.57.');
 $assert(APP_ENCRYPTION_CONTEXT === 'SMNP Printer settings', 'New OpenSSL secret writes must use the new branding context.');
 $assert(APP_ENCRYPTION_CONTEXT_LEGACY === 'Printer IP Manager settings', 'The legacy OpenSSL context must remain available for old encrypted settings.');
 $indexSource = file_get_contents($root . '/public/index.php');
 $readmeSource = file_get_contents($root . '/README.md');
 $installTaskSource = file_get_contents($root . '/scripts/install-glpi-auto-sync-task.ps1');
 $assert(is_string($indexSource) && str_contains($indexSource, '<strong>SMNP Printer</strong>') && str_contains($indexSource, '<div class="brand-mark">SM</div>'), 'The application navigation and login branding must use the new product name/monogram.');
-$assert(is_string($readmeSource) && str_starts_with($readmeSource, '# SMNP Printer') && str_contains($readmeSource, '**Versión:** 1.1.55'), 'The main documentation must use the new name and release version.');
+$assert(is_string($readmeSource) && str_starts_with($readmeSource, '# SMNP Printer') && str_contains($readmeSource, '**Versión:** 1.1.57'), 'The main documentation must use the new name and release version.');
 $assert(is_string($installTaskSource) && str_contains($installTaskSource, '$TaskName = \'SMNP Printer - GLPI Auto Sync\''), 'The Windows task installer must use the new display name.');
 
 if (!function_exists('openssl_encrypt') || !function_exists('openssl_decrypt')) {

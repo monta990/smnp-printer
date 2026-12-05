@@ -814,7 +814,7 @@ function render_setup(array $errors): void
           <label>Confirmar contraseña
             <input type="password" name="password_confirm" required minlength="12" maxlength="1024" autocomplete="new-password">
           </label>
-          <button class="button primary full" type="submit">Crear cuenta</button>
+          <button class="button primary full" type="submit"><?= ui_icon('user-plus') ?>Crear cuenta</button>
         </form>
       </section>
     </main>
@@ -845,7 +845,7 @@ function render_login(array $errors): void
           <label>Contraseña
             <input type="password" name="password" required maxlength="1024" autocomplete="current-password">
           </label>
-          <button class="button primary full" type="submit">Iniciar sesión</button>
+          <button class="button primary full" type="submit"><?= ui_icon('log-in') ?>Iniciar sesión</button>
         </form>
       </section>
     </main>
@@ -906,17 +906,18 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
     ?>
     <div class="shell">
       <header class="topbar">
-        <a class="brand" href="index.php"><span class="brand-mark small">SM</span><span><strong>SMNP Printer</strong><small>Catálogo de impresoras</small></span></a>
+        <div class="brand" aria-label="SMNP Printer"><span class="brand-mark small">SM</span><span><strong>SMNP Printer</strong><small>Catálogo de impresoras</small></span></div>
         <div class="top-actions">
           <?php render_theme_picker(); ?>
-          <a class="button ghost" href="index.php?view=settings">Configuración</a>
-          <button class="button secondary" type="button" data-open-diagnostics>Diagnósticos</button>
-          <span class="user-chip"><?= app_h((string) ($_SESSION['username'] ?? '')) ?></span>
-          <a class="button ghost" href="index.php?view=password">Contraseña</a>
+          <a class="button ghost" href="index.php" title="Ir al catálogo principal"><?= ui_icon('home') ?>Inicio</a>
+          <a class="button ghost" href="index.php?view=settings"><?= ui_icon('settings') ?>Configuración</a>
+          <button class="button secondary" type="button" data-open-diagnostics><?= ui_icon('activity') ?>Diagnósticos</button>
+          <span class="user-chip"><?= ui_icon('user', 'user-chip-icon') ?><span><?= app_h((string) ($_SESSION['username'] ?? '')) ?></span></span>
+          <a class="button ghost" href="index.php?view=password"><?= ui_icon('key') ?>Contraseña</a>
           <form method="post" action="index.php" class="inline-form">
             <input type="hidden" name="_csrf" value="<?= app_h($token) ?>">
             <input type="hidden" name="action" value="logout">
-            <button class="button ghost" type="submit">Cerrar sesión</button>
+            <button class="button ghost" type="submit"><?= ui_icon('log-out') ?>Cerrar sesión</button>
           </form>
         </div>
       </header>
@@ -927,20 +928,20 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
         <?php render_settings_page($db, $token, $integrationConfig, $lastSnmpDiagnostic, $lastGlpiDiagnostic, $snmpProfiles, $editingSnmpProfile); ?>
       <?php elseif ($view === 'password'): ?>
         <section class="panel narrow-panel">
-          <div class="panel-heading"><div><p class="eyebrow">Seguridad</p><h1>Cambiar contraseña</h1></div><a class="button ghost" href="index.php">Volver</a></div>
+          <div class="panel-heading"><div><p class="eyebrow">Seguridad</p><h1>Cambiar contraseña</h1></div><a class="button ghost" href="index.php"><?= ui_icon('arrow-left') ?>Volver</a></div>
           <form method="post" action="index.php" class="stack-form">
             <input type="hidden" name="_csrf" value="<?= app_h($token) ?>">
             <input type="hidden" name="action" value="change_password">
             <label>Contraseña actual<input type="password" name="current_password" required autocomplete="current-password"></label>
             <label>Nueva contraseña<input type="password" name="new_password" required minlength="12" maxlength="1024" autocomplete="new-password"><small>Mínimo 12 caracteres.</small></label>
             <label>Confirmar nueva contraseña<input type="password" name="new_password_confirm" required minlength="12" maxlength="1024" autocomplete="new-password"></label>
-            <button class="button primary" type="submit">Actualizar contraseña</button>
+            <button class="button primary" type="submit"><?= ui_icon('save') ?>Actualizar contraseña</button>
           </form>
         </section>
       <?php else: ?>
         <section class="page-heading">
           <div><p class="eyebrow">Red local · Inventario</p><h1>Impresoras registradas</h1><p class="muted">Administra las direcciones IP que consultará el recolector SNMP.</p></div>
-          <a class="button primary" href="index.php#printer-form">＋ Agregar impresora</a>
+          <a class="button primary" href="index.php#printer-form"><?= ui_icon('printer-plus') ?>Agregar impresora</a>
         </section>
 
         <section class="stats-grid">
@@ -951,7 +952,7 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
 
         <div class="content-grid">
           <section class="panel form-panel" id="printer-form">
-            <div class="panel-heading"><div><p class="eyebrow">Configuración</p><h2><?= $editing ? 'Editar impresora' : 'Nueva impresora' ?></h2></div><?php if ($editing): ?><a class="text-link" href="index.php">Cancelar edición</a><?php endif; ?></div>
+            <div class="panel-heading"><div><p class="eyebrow">Configuración</p><h2><?= $editing ? 'Editar impresora' : 'Nueva impresora' ?></h2></div><?php if ($editing): ?><a class="text-link" href="index.php"><?= ui_icon('arrow-left') ?>Cancelar edición</a><?php endif; ?></div>
             <form method="post" action="index.php" class="stack-form">
               <input type="hidden" name="_csrf" value="<?= app_h($token) ?>">
               <input type="hidden" name="action" value="save_printer">
@@ -979,7 +980,7 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
                 <textarea name="notes" rows="3" maxlength="1000" placeholder="Marca, modelo, responsable u otra referencia..."><?= app_h($editing['notes'] ?? '') ?></textarea>
               </label>
               <label class="check-row"><input type="checkbox" name="enabled" value="1" <?= !isset($editing['enabled']) || (int) $editing['enabled'] === 1 ? 'checked' : '' ?>> Incluir en las consultas del recolector</label>
-              <button class="button primary full" type="submit" <?= $snmpProfiles === [] ? 'disabled' : '' ?>><?= $editing ? 'Guardar cambios' : 'Registrar impresora' ?></button>
+              <button class="button primary full" type="submit" <?= $snmpProfiles === [] ? 'disabled' : '' ?>><?= $editing ? ui_icon('save') : ui_icon('printer') ?><?= $editing ? 'Guardar cambios' : 'Registrar impresora' ?></button>
             </form>
           </section>
 
@@ -991,7 +992,7 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
                 <span class="count-pill"><?= count($bulkSyncTargets) ?> activas</span>
                 <button class="button primary" id="sync-all-glpi" type="button"
                   data-printer-targets="<?= app_h($bulkSyncTargetsJson) ?>"
-                  <?= $bulkSyncTargets === [] || !$glpiConfigured ? 'disabled title="Activa impresoras y configura la API GLPI seleccionada antes de sincronizar."' : '' ?>>Sincronizar todo a GLPI</button>
+                  <?= $bulkSyncTargets === [] || !$glpiConfigured ? 'disabled title="Activa impresoras y configura la API GLPI seleccionada antes de sincronizar."' : '' ?>><?= ui_icon('refresh') ?>Sincronizar todo a GLPI</button>
               </div>
             </div>
             <div class="bulk-sync-status" id="sync-all-glpi-status" role="status" aria-live="polite" hidden></div>
@@ -1002,8 +1003,8 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
                 <option value="enabled" <?= $statusFilter === 'enabled' ? 'selected' : '' ?>>Activos</option>
                 <option value="disabled" <?= $statusFilter === 'disabled' ? 'selected' : '' ?>>Deshabilitados</option>
               </select>
-              <button class="button secondary" type="submit">Buscar</button>
-              <?php if ($search !== '' || $statusFilter !== 'all'): ?><a class="button ghost" href="index.php">Limpiar</a><?php endif; ?>
+              <button class="button secondary" type="submit"><?= ui_icon('search') ?>Buscar</button>
+              <?php if ($search !== '' || $statusFilter !== 'all'): ?><a class="button ghost" href="index.php"><?= ui_icon('circle-x') ?>Limpiar</a><?php endif; ?>
             </form>
 
             <?php if ($printers === []): ?>
@@ -1019,16 +1020,16 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
                         <td><code><?= app_h($printer['ip_address']) ?></code><?php if (!empty($printer['snmp_profile_name'])): ?><small class="cell-subtitle">Perfil: <?= app_h($printer['snmp_profile_name']) ?> · v<?= app_h($printer['snmp_profile_version']) ?></small><?php else: ?><small class="cell-subtitle warning-text">Sin perfil SNMP</small><?php endif; ?></td>
                         <td><span class="status <?= (int) $printer['enabled'] === 1 ? 'active' : 'inactive' ?>"><?= (int) $printer['enabled'] === 1 ? 'Activa' : 'Deshabilitada' ?></span></td>
                         <td class="row-actions">
-                          <a class="button small ghost" href="index.php?edit=<?= (int) $printer['id'] ?>#printer-form">Editar</a>
-                          <button class="button small secondary" type="button" data-open-diagnostics="snmp" data-printer-id="<?= (int) $printer['id'] ?>" <?= app_printer_is_enabled($printer) ? '' : 'disabled title="Activa la impresora para ejecutar una prueba SNMP."' ?>>Probar SNMP</button>
-                          <button class="button small primary" type="button" data-sync-glpi-printer-id="<?= (int) $printer['id'] ?>" <?= (int) $printer['enabled'] !== 1 ? 'disabled title="Activa la impresora para sincronizarla."' : '' ?>>Sincronizar GLPI</button>
+                          <a class="button small ghost" href="index.php?edit=<?= (int) $printer['id'] ?>#printer-form"><?= ui_icon('pencil') ?>Editar</a>
+                          <button class="button small secondary" type="button" data-open-diagnostics="snmp" data-printer-id="<?= (int) $printer['id'] ?>" <?= app_printer_is_enabled($printer) ? '' : 'disabled title="Activa la impresora para ejecutar una prueba SNMP."' ?>><?= ui_icon('activity') ?>Probar SNMP</button>
+                          <button class="button small primary" type="button" data-sync-glpi-printer-id="<?= (int) $printer['id'] ?>" <?= (int) $printer['enabled'] !== 1 ? 'disabled title="Activa la impresora para sincronizarla."' : '' ?>><?= ui_icon('refresh') ?>Sincronizar GLPI</button>
                           <form method="post" action="index.php" class="inline-form">
                             <input type="hidden" name="_csrf" value="<?= app_h($token) ?>"><input type="hidden" name="action" value="toggle_printer"><input type="hidden" name="id" value="<?= (int) $printer['id'] ?>">
-                            <button class="button small ghost" type="submit"><?= (int) $printer['enabled'] === 1 ? 'Desactivar' : 'Activar' ?></button>
+                            <button class="button small ghost" type="submit"><?= (int) $printer['enabled'] === 1 ? ui_icon('pause') : ui_icon('play') ?><?= (int) $printer['enabled'] === 1 ? 'Desactivar' : 'Activar' ?></button>
                           </form>
                           <form method="post" action="index.php" class="inline-form">
                             <input type="hidden" name="_csrf" value="<?= app_h($token) ?>"><input type="hidden" name="action" value="delete_printer"><input type="hidden" name="id" value="<?= (int) $printer['id'] ?>">
-                            <button class="button small danger-ghost" type="submit">Eliminar</button>
+                            <button class="button small danger-ghost" type="submit"><?= ui_icon('trash') ?>Eliminar</button>
                           </form>
                         </td>
                       </tr>
@@ -1047,7 +1048,7 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
     <dialog class="app-dialog bulk-sync-confirm-dialog" id="bulk-sync-confirm-modal" aria-labelledby="bulk-sync-confirm-title">
       <div class="dialog-header">
         <div><p class="eyebrow">Sincronización masiva</p><h2 id="bulk-sync-confirm-title">Confirmar sincronización global</h2><p class="muted" id="bulk-sync-confirm-description">Se procesarán todas las impresoras activas, una por una.</p></div>
-        <button class="icon-button" type="button" data-close-bulk-confirm aria-label="Cerrar">×</button>
+        <button class="icon-button" type="button" data-close-bulk-confirm aria-label="Cerrar"><?= ui_icon('x') ?></button>
       </div>
       <div class="diagnostic-pane">
         <div class="bulk-confirm-summary">
@@ -1059,8 +1060,8 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
       <div class="dialog-footer">
         <span class="muted">No se crearán impresoras ni unidades físicas de cartucho.</span>
         <div class="settings-actions">
-          <button class="button ghost" type="button" data-close-bulk-confirm>Cancelar</button>
-          <button class="button primary" type="button" id="confirm-bulk-sync">Confirmar y sincronizar</button>
+          <button class="button ghost" type="button" data-close-bulk-confirm><?= ui_icon('x') ?>Cancelar</button>
+          <button class="button primary" type="button" id="confirm-bulk-sync"><?= ui_icon('check-circle') ?>Confirmar y sincronizar</button>
         </div>
       </div>
     </dialog>
@@ -1101,7 +1102,7 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
     ?>
     <section class="page-heading settings-heading">
       <div><p class="eyebrow">Conectividad · Integraciones</p><h1>Configuración de conexiones</h1><p class="muted">Crea perfiles SNMP independientes y asigna a cada impresora la versión y credenciales que utiliza.</p></div>
-      <a class="button ghost" href="index.php">Volver al catálogo</a>
+      <a class="button ghost" href="index.php"><?= ui_icon('arrow-left') ?>Volver al catálogo</a>
     </section>
 
     <section class="panel settings-panel application-info-panel" id="application-version">
@@ -1187,12 +1188,12 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
                 <small>Asignado a <?= $profileAssignedCounts[(int) $profile['id']] ?? 0 ?> impresora(s)</small>
               </div>
               <div class="profile-card-actions">
-                <a class="button small ghost" href="index.php?view=settings&amp;edit_snmp_profile=<?= (int) $profile['id'] ?>#snmp-profile-form">Editar</a>
+                <a class="button small ghost" href="index.php?view=settings&amp;edit_snmp_profile=<?= (int) $profile['id'] ?>#snmp-profile-form"><?= ui_icon('pencil') ?>Editar</a>
                 <form method="post" action="index.php" class="inline-form">
                   <input type="hidden" name="_csrf" value="<?= app_h($token) ?>">
                   <input type="hidden" name="action" value="delete_snmp_profile">
                   <input type="hidden" name="profile_id" value="<?= (int) $profile['id'] ?>">
-                  <button class="button small danger-ghost" type="submit" <?= ($profileAssignedCounts[(int) $profile['id']] ?? 0) > 0 ? 'disabled title="Está asignado a impresoras"' : '' ?>>Eliminar</button>
+                  <button class="button small danger-ghost" type="submit" <?= ($profileAssignedCounts[(int) $profile['id']] ?? 0) > 0 ? 'disabled title="Está asignado a impresoras"' : '' ?>><?= ui_icon('trash') ?>Eliminar</button>
                 </form>
               </div>
             </article>
@@ -1205,7 +1206,7 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
         $securityLevelValue = (string) ($editingProfile['security_level'] ?? 'authPriv');
       ?>
       <div class="profile-editor" id="snmp-profile-form">
-        <div class="panel-heading"><div><p class="eyebrow"><?= $editingProfile ? 'Editar perfil existente' : 'Nuevo perfil' ?></p><h3><?= $editingProfile ? app_h($editingProfile['name']) : 'Agregar perfil SNMP' ?></h3></div><?php if ($editingProfile): ?><a class="text-link" href="index.php?view=settings#snmp-profile-form">Cancelar edición</a><?php endif; ?></div>
+        <div class="panel-heading"><div><p class="eyebrow"><?= $editingProfile ? 'Editar perfil existente' : 'Nuevo perfil' ?></p><h3><?= $editingProfile ? app_h($editingProfile['name']) : 'Agregar perfil SNMP' ?></h3></div><?php if ($editingProfile): ?><a class="text-link" href="index.php?view=settings#snmp-profile-form"><?= ui_icon('arrow-left') ?>Cancelar edición</a><?php endif; ?></div>
         <form method="post" action="index.php" class="stack-form" autocomplete="off">
           <input type="hidden" name="_csrf" value="<?= app_h($token) ?>">
           <input type="hidden" name="action" value="save_snmp_profile">
@@ -1298,7 +1299,7 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
             <?php if ($editingProfile): ?>
               <button class="button secondary" type="button" data-open-diagnostics="snmp" data-profile-id="<?= (int) $editingProfile['id'] ?>" data-profile-name="<?= app_h($editingProfile['name']) ?>">Probar este perfil con una impresora</button>
             <?php else: ?>
-              <button class="button secondary" type="button" disabled title="Guarda primero el perfil para poder probarlo">Guarda el perfil para probarlo</button>
+              <button class="button secondary" type="button" disabled title="Guarda primero el perfil para poder probarlo"> <?= ui_icon('activity') ?>Guarda el perfil para probarlo</button>
             <?php endif; ?>
           </div>
         </form>
@@ -1379,8 +1380,8 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
           <p class="muted">Se registra la fecha, la coincidencia de serie, el resultado y cada campo/valor enviado. No se guardan credenciales GLPI.</p>
         </details>
         <div class="settings-actions">
-          <button class="button primary" type="submit">Guardar configuración GLPI</button>
-          <button class="button secondary" type="button" data-open-diagnostics="glpi">Probar conexión GLPI</button>
+          <button class="button primary" type="submit"><?= ui_icon('save') ?>Guardar configuración GLPI</button>
+          <button class="button secondary" type="button" data-open-diagnostics="glpi"><?= ui_icon('plug') ?>Probar conexión GLPI</button>
         </div>
       </section>
       <section class="panel settings-panel" id="automatic-glpi-sync">
@@ -1396,7 +1397,7 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
         </label>
         <div class="inline-note"><strong>Instalación de la tarea:</strong> en el servidor abre PowerShell como administrador y ejecuta <code>scripts\install-glpi-auto-sync-task.ps1</code>. Requiere que <code>php.exe</code> esté disponible en PATH y que la cuenta SYSTEM tenga permisos Modify en <code>storage</code> y acceso de red a impresoras/GLPI. La tarea no se instala desde IIS para evitar conceder privilegios administrativos al Application Pool.</div>
         <div class="inline-note">La ejecución se bloquea con un archivo exclusivo para evitar solapamientos. Cada impresora genera su propio resultado en el historial existente y cada ciclo queda registrado aquí. Si la aplicación se deshabilita, el disparador de Windows permanece inofensivo y el worker sale sin consultar dispositivos.</div>
-        <div class="settings-actions"><button class="button primary" type="submit">Guardar programación</button></div>
+        <div class="settings-actions"><button class="button primary" type="submit"><?= ui_icon('calendar-check') ?>Guardar programación</button></div>
         <details class="migration-history"><summary>Historial de ejecuciones automáticas (últimas 10)</summary>
           <?php if ($autoSyncHistory === []): ?><p class="muted">Todavía no se ha ejecutado el programador automático.</p><?php else: ?>
             <div class="migration-table-wrap"><table class="migration-table"><thead><tr><th>Inicio</th><th>Fin</th><th>Resultado</th><th>Impresoras</th></tr></thead><tbody>
@@ -1423,11 +1424,11 @@ function render_diagnostics_modal(string $token, array $printers, array $config)
     <dialog class="app-dialog" id="diagnostics-modal" aria-labelledby="diagnostics-title">
       <div class="dialog-header">
         <div><p class="eyebrow">Herramientas de conectividad</p><h2 id="diagnostics-title">Diagnósticos</h2><p class="muted">La prueba SNMP es de solo lectura. La sincronización requiere una coincidencia exacta por serie y solo envía contador actual y consumibles compatibles con GLPI.</p></div>
-        <button class="icon-button" type="button" data-close-diagnostics aria-label="Cerrar diagnóstico">×</button>
+        <button class="icon-button" type="button" data-close-diagnostics aria-label="Cerrar diagnóstico"><?= ui_icon('x') ?></button>
       </div>
       <div class="diagnostic-tabs" role="tablist" aria-label="Tipo de diagnóstico">
-        <button type="button" class="diagnostic-tab active" role="tab" aria-selected="true" data-diagnostic-tab="snmp">SNMP local</button>
-        <button type="button" class="diagnostic-tab" role="tab" aria-selected="false" data-diagnostic-tab="glpi">GLPI API</button>
+        <button type="button" class="diagnostic-tab active" role="tab" aria-selected="true" data-diagnostic-tab="snmp"><?= ui_icon('network') ?>SNMP local</button>
+        <button type="button" class="diagnostic-tab" role="tab" aria-selected="false" data-diagnostic-tab="glpi"><?= ui_icon('plug') ?>GLPI API</button>
       </div>
       <section class="diagnostic-pane" data-diagnostic-pane="snmp">
         <label class="dialog-field">Impresora a consultar
@@ -1437,27 +1438,63 @@ function render_diagnostics_modal(string $token, array $printers, array $config)
             <?php endforeach; ?>
           </select>
         </label>
-        <div class="diagnostic-actions"><button class="button primary" id="run-snmp-diagnostic" type="button" <?= !$hasActivePrinters ? 'disabled' : '' ?>>Ejecutar prueba SNMP</button><button class="button secondary" id="run-glpi-sync" type="button" <?= !$hasActivePrinters ? 'disabled' : '' ?>>Sincronizar contador, histórico y consumibles en GLPI</button><span class="muted small-copy"><span id="diagnostic-snmp-profile-note">Se utiliza el perfil asignado a la impresora seleccionada. La sincronización no admite perfiles de prueba alternativos.</span></span></div>
+        <div class="diagnostic-actions"><button class="button primary" id="run-snmp-diagnostic" type="button" <?= !$hasActivePrinters ? 'disabled' : '' ?>> <?= ui_icon('activity') ?>Ejecutar prueba SNMP</button><button class="button secondary" id="run-glpi-sync" type="button" <?= !$hasActivePrinters ? 'disabled' : '' ?>> <?= ui_icon('refresh') ?>Sincronizar contador, histórico y consumibles en GLPI</button><span class="muted small-copy"><span id="diagnostic-snmp-profile-note">Se utiliza el perfil asignado a la impresora seleccionada. La sincronización no admite perfiles de prueba alternativos.</span></span></div>
         <?php if (($config['snmp']['profiles_count'] ?? 0) === 0): ?><div class="alert warning">Primero crea un perfil SNMP y asígnalo a la impresora.</div><?php endif; ?>
         <div class="diagnostic-result" id="snmp-diagnostic-result" aria-live="polite"><div class="empty-diagnostic">Aún no se ha ejecutado una prueba SNMP ni una sincronización.</div></div>
       </section>
       <section class="diagnostic-pane" data-diagnostic-pane="glpi" hidden>
         <div class="glpi-diagnostic-summary"><strong><?= $selectedApiBase !== '' ? app_h($selectedApiBase) : 'API REST V1 todavía no está configurada' ?></strong><span>Modo fijo: GLPI REST API V1 · User Token. Esta misma interfaz se utilizará para sincronizar el contador actual, históricos PrinterLog, consumibles, duplicados y catálogo de cartuchos.</span></div>
         <?php if (empty($config['glpi']['legacy_user_token_configured']) || empty($config['glpi']['legacy_api_base'])): ?><div class="alert warning">Para sincronizar mediante V1, configura la URL REST API V1 y guarda el User Token en Configuración.</div><?php endif; ?>
-        <div class="diagnostic-actions"><button class="button primary" id="run-glpi-diagnostic" type="button">Probar conexión GLPI</button><span class="muted small-copy">La prueba utiliza GLPI REST API V1. Es de solo lectura y comprueba la autenticación y la lectura de impresoras.</span></div>
+        <div class="diagnostic-actions"><button class="button primary" id="run-glpi-diagnostic" type="button"><?= ui_icon('plug') ?>Probar conexión GLPI</button><span class="muted small-copy">La prueba utiliza GLPI REST API V1. Es de solo lectura y comprueba la autenticación y la lectura de impresoras.</span></div>
         <div class="diagnostic-result" id="glpi-diagnostic-result" aria-live="polite"><div class="empty-diagnostic">Aún no se ha probado la conexión con GLPI.</div></div>
       </section>
-      <div class="dialog-footer"><span class="muted">Los diagnósticos y cada intento de sincronización se guardan en SQLite. El historial de sincronizaciones está en Configuración.</span><button class="button ghost" type="button" data-close-diagnostics>Cerrar</button></div>
+      <div class="dialog-footer"><span class="muted">Los diagnósticos y cada intento de sincronización se guardan en SQLite. El historial de sincronizaciones está en Configuración.</span><button class="button ghost" type="button" data-close-diagnostics><?= ui_icon('x') ?>Cerrar</button></div>
     </dialog>
     <input type="hidden" id="diagnostic-csrf" value="<?= app_h($token) ?>">
     <?php
+}
+
+function ui_icon(string $name, string $class = 'ui-icon button-icon'): string
+{
+    $icons = [
+        'home' => '<path d="m3 10 9-7 9 7"/><path d="M5 9v12h14V9"/><path d="M9 21v-7h6v7"/>',
+        'settings' => '<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z"/>',
+        'activity' => '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+        'user' => '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
+        'key' => '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2 2 2-2 2 1.5 1.5-2 2L18 9l-4.4 4.4"/>',
+        'log-out' => '<path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
+        'arrow-left' => '<path d="m12 19-7-7 7-7"/><path d="M5 12h14"/>',
+        'user-plus' => '<circle cx="9" cy="8" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2"/><path d="M19 8v6M16.5 11h6"/>',
+        'log-in' => '<path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
+        'save' => '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+        'printer-plus' => '<path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v3"/><path d="M6 14h12v7H6z"/><path d="M19 16v5M16.5 18.5h5"/>',
+        'printer' => '<path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/><path d="M17 12h.01"/>',
+        'refresh' => '<path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2"/>',
+        'search' => '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+        'circle-x' => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+        'pencil' => '<path d="m16 4 4 4L8 20l-5 1 1-5Z"/><path d="m13 7 4 4"/>',
+        'pause' => '<circle cx="12" cy="12" r="9"/><path d="M9 9v6m6-6v6"/>',
+        'play' => '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',
+        'trash' => '<path d="M3 6h18M8 6V4h8v2m3 0-1 15H6L5 6m4 4v7m6-7v7"/>',
+        'x' => '<path d="m18 6-12 12M6 6l12 12"/>',
+        'check-circle' => '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
+        'plus' => '<path d="M12 5v14M5 12h14"/>',
+        'palette' => '<path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.8 1.8 0 0 1 1.3-3.1H18a3 3 0 0 0 3-3c0-4.7-4-8.5-9-8.5Z"/><path d="M7.5 10h.01M10 7.5h.01M14 7.5h.01M16.5 10h.01"/>',
+        'network' => '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="7" height="5" rx="1"/><rect x="15" y="16" width="7" height="5" rx="1"/><path d="M12 8v4M5.5 16v-4h13v4"/>',
+        'plug' => '<path d="M9 7V3m6 4V3M7 7h10v5a5 5 0 0 1-10 0Z"/><path d="M12 17v4"/>',
+        'calendar-check' => '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 5 2 2 4-4"/>',
+    ];
+    if (!isset($icons[$name])) {
+        return '';
+    }
+    return '<svg class="' . app_h($class) . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $icons[$name] . '</svg>';
 }
 
 function render_theme_picker(): void
 {
     ?>
     <label class="theme-control">
-      <span class="theme-icon" aria-hidden="true">◐</span>
+      <?= ui_icon('palette', 'ui-icon theme-icon') ?>
       <span class="visually-hidden">Tema de la aplicación</span>
       <select data-theme-picker aria-label="Tema de la aplicación" title="Tema de la aplicación">
         <option value="system">Sistema</option>

@@ -1,6 +1,6 @@
 # SMNP Printer
 
-**Versión:** 1.1.55  
+**Versión:** 1.1.57  
 **Propósito:** inventario, supervisión SNMP y sincronización de impresoras con GLPI.  
 **Integración GLPI:** REST API V1 exclusivamente.  
 **Plugin adicional de GLPI:** ninguno.

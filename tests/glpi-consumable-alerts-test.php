@@ -17,7 +17,7 @@ function alert_check(bool $condition, string $message): void
 $integrationSource = file_get_contents(dirname(__DIR__) . '/app/integrations.php');
 $settingsSource = file_get_contents(dirname(__DIR__) . '/public/index.php');
 $migrationSource = file_get_contents(dirname(__DIR__) . '/database/migrations/010_glpi_consumable_alerts.php');
-alert_check(APP_VERSION === '1.1.55' && APP_SCHEMA_TARGET === 11, 'Application version and schema target must match release 1.1.55.');
+alert_check(APP_VERSION === '1.1.57' && APP_SCHEMA_TARGET === 11, 'Application version and schema target must match release 1.1.57.');
 alert_check(is_string($integrationSource) && !str_contains($integrationSource, "(\$config['api_mode'] ?? 'legacy_v1') !== 'legacy_v1'"), 'V1 ticket creation must not depend on a selectable API mode.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "\$base . '/Ticket/'") && str_contains($integrationSource, "\$base . '/Item_Ticket/'"), 'Tickets and asset relations must use native REST V1 resources.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "'itemtype' => 'Printer'"), 'Ticket relation must target the native Printer asset type.');

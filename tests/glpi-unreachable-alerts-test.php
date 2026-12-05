@@ -18,7 +18,7 @@ $assert = static function (bool $condition, string $message) use (&$assertions):
 };
 
 $assert(is_string($integration) && is_string($index) && is_string($css) && is_string($bootstrap) && is_string($migration), 'All required files must be readable.');
-$assert(str_contains($bootstrap, "const APP_VERSION = '1.1.55';") && str_contains($bootstrap, 'const APP_SCHEMA_TARGET = 11;'), 'Release and SQLite schema must match 1.1.55 / 11.');
+$assert(str_contains($bootstrap, "const APP_VERSION = '1.1.57';") && str_contains($bootstrap, 'const APP_SCHEMA_TARGET = 11;'), 'Release and SQLite schema must match 1.1.57 / 11.');
 $assert(str_contains($migration, 'CREATE TABLE IF NOT EXISTS glpi_unreachable_alert_state'), 'Migration 011 must create local per-printer outage state.');
 $assert(str_contains($migration, 'glpi_printer_id INTEGER NULL') && str_contains($migration, 'glpi_ticket_id INTEGER NULL'), 'Outage state must retain verified GLPI asset and ticket IDs.');
 $assert(str_contains($integration, '\'unreachable_alerts_enabled\' => app_setting_get($db, \'glpi_unreachable_alerts_enabled\', \'0\') === \'1\''), 'Unreachable-printer alerts must default to disabled.');
