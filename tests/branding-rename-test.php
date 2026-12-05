@@ -25,8 +25,8 @@ $assert(is_string($readmeSource) && str_starts_with($readmeSource, '# SMNP Print
 $assert(is_string($installTaskSource) && str_contains($installTaskSource, '$TaskName = \'SMNP Printer - GLPI Auto Sync\''), 'The Windows task installer must use the new display name.');
 
 if (!function_exists('openssl_encrypt') || !function_exists('openssl_decrypt')) {
-    echo "SKIP: OpenSSL is unavailable; branding assertions passed ({$assertions}).\n";
-    exit(0);
+    fwrite(STDERR, "ERROR: OpenSSL is required for encryption compatibility regression tests.\n");
+    exit(2);
 }
 
 $storage = $root . DIRECTORY_SEPARATOR . 'storage';

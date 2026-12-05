@@ -1,0 +1,46 @@
+name: Package SMNP Printer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build deployment ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source snapshot
+        env:
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Verify release tag matches application version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          APP_VERSION="$(sed -nE "s/^const APP_VERSION = '([0-9]+\\.[0-9]+\\.[0-9]+)';$/\\1/p" app/bootstrap.php | head -n 1)"
+          if [[ "${GITHUB_REF_NAME}" != "$APP_VERSION" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match APP_VERSION $APP_VERSION." >&2
+            exit 1
+          fi
+
+      - name: Build and validate ZIP
+        run: bash .github/scripts/build-package.sh "$RUNNER_TEMP/package-output"
+
+      - name: Upload versioned deployment ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: smnp-printer-deployment-package
+          path: ${{ runner.temp }}/package-output/SMNP-Printer-*.zip
+          if-no-files-found: error
+          retention-days: 30

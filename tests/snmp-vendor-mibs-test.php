@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+/** CI guard: these are deterministic fake-session tests, not live SNMP probes. */
+if (extension_loaded('snmp')) {
+    fwrite(STDERR, "ERROR: run this mocked SNMP suite in the isolated no-snmp step.\\n");
+    exit(2);
+}
 /** Read-only HP, Samsung and Xerox vendor MIB contract tests using mocked SNMP replies. */
 if (!class_exists('SNMP', false)) {
     class SNMP

@@ -1,0 +1,213 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  php-tests:
+    name: PHP 8.6 latest stable · regression suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source snapshot
+        env:
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Setup latest stable PHP 8.6 with native SNMP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          coverage: none
+          tools: none
+          extensions: curl, mbstring, openssl, pdo_sqlite, snmp, sqlite3
+          ini-values: |
+            error_reporting=E_ALL
+            display_errors=On
+            log_errors=On
+        env:
+          update: true
+
+      - name: Verify PHP runtime
+        shell: bash
+        run: |
+          php --version
+          php -m
+          php -r 'if (!preg_match("/^8\\.6\\.\\d+$/", PHP_VERSION)) { fwrite(STDERR, "Expected the latest stable PHP 8.6 patch release; got " . PHP_VERSION . PHP_EOL); exit(1); } $required = ["ctype", "curl", "mbstring", "openssl", "pdo_sqlite", "snmp", "sqlite3"]; $missing = array_values(array_filter($required, static fn(string $extension): bool => !extension_loaded($extension))); if ($missing !== []) { fwrite(STDERR, "Missing PHP extensions: " . implode(", ", $missing) . PHP_EOL); exit(1); }'
+
+      - name: PHP syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            php -l "$file"
+          done < <(find app bin database public tests -type f -name '*.php' -print0)
+
+      - name: Run PHP regression suite
+        env:
+          PHP_TEST_SUMMARY: ${{ runner.temp }}/php-test-summary.txt
+        run: bash tests/run-php-tests.sh
+
+      - name: Upload PHP test summary
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: php-test-summary-8.6-latest-stable
+          path: ${{ runner.temp }}/php-test-summary.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  php-mocked-snmp-tests:
+    name: PHP 8.6 latest stable · mocked SNMP regression suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source snapshot
+        env:
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Setup latest stable PHP 8.6 without native SNMP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          coverage: none
+          tools: none
+          extensions: curl, mbstring, openssl, pdo_sqlite, sqlite3, :snmp
+          ini-values: |
+            error_reporting=E_ALL
+            display_errors=On
+            log_errors=On
+        env:
+          update: true
+      - name: Verify isolated mock runtime
+        shell: bash
+        run: |
+          php --version
+          php -m
+          php -r 'if (!preg_match("/^8\\.6\\.\\d+$/", PHP_VERSION)) { fwrite(STDERR, "Expected the latest stable PHP 8.6 patch release; got " . PHP_VERSION . PHP_EOL); exit(1); } $required = ["ctype", "curl", "mbstring", "openssl", "pdo_sqlite", "sqlite3"]; $missing = array_values(array_filter($required, static fn(string $extension): bool => !extension_loaded($extension))); if ($missing !== []) { fwrite(STDERR, "Missing PHP extensions: " . implode(", ", $missing) . PHP_EOL); exit(1); } if (extension_loaded("snmp") || class_exists("SNMP", false)) { fwrite(STDERR, "The native SNMP extension must be absent so the deterministic SNMP fakes can load." . PHP_EOL); exit(1); }'
+
+      - name: Run deterministic SNMP diagnostic and MIB tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_file in \
+            tests/snmp-v2c-diagnostic-test.php \
+            tests/snmp-brother-ql-test.php \
+            tests/snmp-lexmark-mib-test.php \
+            tests/snmp-network-mib-test.php \
+            tests/snmp-vendor-mibs-test.php \
+            tests/snmp-vendor-expansion-test.php \
+            tests/snmp-zebra-mib-test.php; do
+            echo "::group::${test_file}"
+            output="$RUNNER_TEMP/$(basename "$test_file").log"
+            if php "$test_file" >"$output" 2>&1; then
+              cat "$output"
+              if grep -q '^SKIP:' "$output"; then
+                echo "A mocked SNMP regression test skipped instead of running: $test_file" >&2
+                exit 1
+              fi
+            else
+              cat "$output"
+              echo "FAILED: $test_file" >&2
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+  javascript-tests:
+    name: Node.js latest stable · browser assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source snapshot
+        env:
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Setup latest stable Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'latest'
+          package-manager-cache: false
+
+      - name: Verify Node.js runtime
+        run: |
+          node --version
+          node -e "if (process.version.includes('-')) { console.error('Expected a stable Node.js release, received ' + process.version); process.exit(1); }"
+
+      - name: Check application JavaScript syntax
+        run: node --check public/assets/app.js
+
+      - name: Run diagnostic clipboard regression tests
+        run: node tests/diagnostic-copy-test.js
+
+  package-validation:
+    name: Package and repository hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source snapshot
+        env:
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" \
+            --output "$RUNNER_TEMP/source.tar.gz"
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+
+      - name: Validate repository contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f README.md
+          test -f CHANGELOG.md
+          test ! -d glpi-plugin
+          if find storage -maxdepth 1 -type f \( -name '*.sqlite' -o -name '.application-key' -o -name '*.lock' \) | grep -q .; then
+            echo 'Runtime database, encryption key or lock files must not be committed.' >&2
+            exit 1
+          fi
+          # glpi_hl_api_base is intentionally referenced by the backend only to migrate
+          # and delete an old setting; it must never appear in the active GLPI UI.
+          if grep -R -n --exclude='CHANGELOG.md' --exclude='HANDOFF.md' --exclude='VALIDATION.md' \
+            -E 'app_glpi_v3_compat_request|PrinterTelemetry|OAuth2 GLPI' app bin public; then
+            echo 'Obsolete GLPI V3 transport/runtime references found.' >&2
+            exit 1
+          fi
+          if grep -R -n -E 'glpi-api-mode|glpi_hl_api_base' public; then
+            echo 'Obsolete GLPI V3 settings UI references found.' >&2
+            exit 1
+          fi
+          echo 'Repository hygiene checks passed.'
+
+      - name: Build and validate deployment ZIP
+        run: bash .github/scripts/build-package.sh "$RUNNER_TEMP/package-output"
+
+      - name: Upload deployment ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: smnp-printer-deployment-package
+          path: ${{ runner.temp }}/package-output/SMNP-Printer-*.zip
+          if-no-files-found: error
+          retention-days: 30

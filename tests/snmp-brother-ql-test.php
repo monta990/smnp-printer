@@ -2,6 +2,10 @@
 declare(strict_types=1);
 
 /** Brother QL status/MIB regression tests; all SNMP responses are simulated. */
+// Run the mocked SNMP diagnostic in CI with the native extension disabled; the test fake
+// defines SNMP and provides deterministic GET/WALK replies, so live extension loading
+// would bypass the mock and make the test environment-dependent.
+
 if (!class_exists('SNMP', false)) {
     class SNMP
     {
