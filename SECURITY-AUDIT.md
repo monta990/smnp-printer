@@ -2,15 +2,20 @@
 
 Audit scope: source at PR #2 head before this commit. This is a focused application security review, not a certification or penetration test.
 
-## Confirmed finding addressed in this commit
+## Transport security – GLPI REST API V1
 
-### SEC-01 – GLPI credentials could be sent over plain HTTP
-- **Severity:** High
-- **Evidence:** the GLPI V1 URL validator accepted both HTTP and HTTPS; the integration sends the User Token and optional App-Token in HTTP headers.
-- **Impact:** a network observer on the path could capture reusable GLPI credentials when an HTTP endpoint was configured.
-- **Correction:** GLPI V1 endpoint validation now accepts HTTPS only. HTTP is rejected before any request is made, including diagnostic requests. TLS peer and hostname verification remain enabled in cURL.
-- **Regression coverage:** `tests/glpi-api-modes-test.php` verifies that HTTP is rejected by both URL normalization and diagnostic validation.
-- **Operational note:** configure a valid HTTPS endpoint and a certificate trusted by the PHP/IIS runtime before upgrading. Do not work around certificate errors by disabling verification.
+HTTP and HTTPS are both supported because SMNP Printer is intended to operate in isolated LANs where GLPI may not have Internet access or a publicly trusted certificate.
+
+- **HTTP:** accepted only when the administrator explicitly configures an `http://` endpoint. No TLS is provided; User Token, optional App-Token and Session-Token are transmitted without transport encryption. Use only on a trusted, segmented network. Prefer HTTPS whenever practical.
+- **HTTPS:** remains supported with cURL peer verification (`CURLOPT_SSL_VERIFYPEER=true`) and hostname verification (`CURLOPT_SSL_VERIFYHOST=2`). A private CA may be configured through the application's CA-bundle setting. Certificate verification must not be disabled to work around trust errors.
+- **Redirects:** remain disabled, preventing authenticated requests from silently following a redirect to a different origin or protocol.
+- **URL validation:** continues to reject unsupported schemes, embedded credentials, query strings and fragments. Only HTTP and HTTPS are accepted.
+- **Regression coverage:** `tests/glpi-api-modes-test.php` covers HTTP LAN endpoints, HTTPS endpoints, HTTP warning diagnostics and rejection of non-HTTP schemes.
+
+### SEC-01 – Credentials sent over plain HTTP (context-dependent transport risk)
+- **Severity:** High when HTTP is used across an untrusted network; accepted deployment risk for a trusted isolated LAN.
+- **Impact:** a network observer on the path can capture reusable GLPI tokens because HTTP does not encrypt headers or payloads.
+- **Mitigation:** configure HTTPS with a trusted certificate where possible. When HTTP is required for an offline LAN, isolate the application and GLPI on trusted network segments, restrict administrative access and avoid routing this traffic over untrusted networks.
 
 ## Confirmed or plausible findings retained for follow-up
 
@@ -37,7 +42,7 @@ These items are recorded as audit findings, not as corrected vulnerabilities. Th
 
 ## Validation status and limitations
 
-- The HTTPS regression assertions are added to the PHP test suite.
+- HTTP/HTTPS URL validation and diagnostic warning regression assertions are added to the PHP test suite.
 - This commit does not claim that Semgrep, Gitleaks, Trivy, OWASP ZAP, or a penetration test has been run.
 - No live GLPI, IIS, reverse-proxy, or printer environment was available for this source review.
 - The open findings above must not be interpreted as resolved. Reassess them after their individual fixes and tests are merged.
