@@ -105,32 +105,7 @@ jobs:
           php -r 'if (!preg_match("/^8\\.6\\.\\d+$/", PHP_VERSION)) { fwrite(STDERR, "Expected the latest stable PHP 8.6 patch release; got " . PHP_VERSION . PHP_EOL); exit(1); } $required = ["ctype", "curl", "mbstring", "openssl", "pdo_sqlite", "sqlite3"]; $missing = array_values(array_filter($required, static fn(string $extension): bool => !extension_loaded($extension))); if ($missing !== []) { fwrite(STDERR, "Missing PHP extensions: " . implode(", ", $missing) . PHP_EOL); exit(1); } if (extension_loaded("snmp") || class_exists("SNMP", false)) { fwrite(STDERR, "The native SNMP extension must be absent so the deterministic SNMP fakes can load." . PHP_EOL); exit(1); }'
 
       - name: Run deterministic SNMP diagnostic and MIB tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          for test_file in \
-            tests/snmp-v2c-diagnostic-test.php \
-            tests/snmp-brother-ql-test.php \
-            tests/snmp-lexmark-mib-test.php \
-            tests/snmp-network-mib-test.php \
-            tests/snmp-vendor-mibs-test.php \
-            tests/snmp-vendor-expansion-test.php \
-            tests/snmp-zebra-mib-test.php; do
-            echo "::group::${test_file}"
-            output="$RUNNER_TEMP/$(basename "$test_file").log"
-            if php "$test_file" >"$output" 2>&1; then
-              cat "$output"
-              if grep -q '^SKIP:' "$output"; then
-                echo "A mocked SNMP regression test skipped instead of running: $test_file" >&2
-                exit 1
-              fi
-            else
-              cat "$output"
-              echo "FAILED: $test_file" >&2
-              exit 1
-            fi
-            echo "::endgroup::"
-          done
+        run: bash tests/run-mocked-snmp-tests.sh
 
   javascript-tests:
     name: Node.js latest stable · browser assets

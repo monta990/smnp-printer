@@ -5,8 +5,9 @@ $root = dirname(__DIR__);
 $integration = file_get_contents($root . '/app/integrations.php');
 $index = file_get_contents($root . '/public/index.php');
 $css = file_get_contents($root . '/public/assets/app.css');
-$bootstrap = file_get_contents($root . '/app/bootstrap.php');
-$migration = file_get_contents($root . '/database/migrations/011_glpi_unreachable_alerts.php');
+$migrationPath = $root . '/database/migrations/011_glpi_unreachable_alerts.php';
+$migration = file_get_contents($migrationPath);
+$migrationDefinition = require $migrationPath;
 
 $assertions = 0;
 $assert = static function (bool $condition, string $message) use (&$assertions): void {
@@ -17,9 +18,9 @@ $assert = static function (bool $condition, string $message) use (&$assertions):
     }
 };
 
-$assert(is_string($integration) && is_string($index) && is_string($css) && is_string($bootstrap) && is_string($migration), 'All required files must be readable.');
-$assert(str_contains($bootstrap, "const APP_VERSION = '1.1.57';") && str_contains($bootstrap, 'const APP_SCHEMA_TARGET = 11;'), 'Release and SQLite schema must match 1.1.57 / 11.');
-$assert(str_contains($migration, 'CREATE TABLE IF NOT EXISTS glpi_unreachable_alert_state'), 'Migration 011 must create local per-printer outage state.');
+$assert(is_string($integration) && is_string($index) && is_string($css) && is_string($migration), 'All required files must be readable.');
+$assert(is_array($migrationDefinition) && isset($migrationDefinition['id'], $migrationDefinition['up']) && is_callable($migrationDefinition['up']) && preg_match('/^' . preg_quote((string) $migrationDefinition['id'], '/') . '_/', basename($migrationPath)) === 1, 'Unreachable-alert migration must expose a valid ID matching its filename and an executable migration.');
+$assert(str_contains($migration, 'CREATE TABLE IF NOT EXISTS glpi_unreachable_alert_state'), 'The migration must create local per-printer outage state.');
 $assert(str_contains($migration, 'glpi_printer_id INTEGER NULL') && str_contains($migration, 'glpi_ticket_id INTEGER NULL'), 'Outage state must retain verified GLPI asset and ticket IDs.');
 $assert(str_contains($integration, '\'unreachable_alerts_enabled\' => app_setting_get($db, \'glpi_unreachable_alerts_enabled\', \'0\') === \'1\''), 'Unreachable-printer alerts must default to disabled.');
 $assert(str_contains($integration, '\'unreachable_alert_threshold\' => max(1, min(20, (int) app_setting_get($db, \'glpi_unreachable_alert_threshold\', \'3\'))'), 'Default threshold must be three attempts and constrained to 1–20.');

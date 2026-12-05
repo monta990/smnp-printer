@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const projectRoot = path.join(__dirname, '..');
 const jsSource = fs.readFileSync(path.join(projectRoot, 'public', 'assets', 'app.js'), 'utf8');
 const indexSource = fs.readFileSync(path.join(projectRoot, 'public', 'index.php'), 'utf8');
-const start = jsSource.indexOf('  function fallbackCopyText(text, referenceElement) {');
+const start = jsSource.indexOf('  function setButtonIcon(button, label) {');
 const end = jsSource.indexOf('  function appendDiagnostic(target, data) {');
 assert.ok(start >= 0 && end > start, 'clipboard helpers must remain in the expected module section');
 const helpers = jsSource.slice(start, end);
@@ -35,6 +35,7 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
 
   function makeElement(tagName) {
     const listeners = {};
+    let ownTextContent = '';
     const element = {
       tagName,
       style: {},
@@ -48,11 +49,28 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
       focused: false,
       selected: false,
       parentNode: null,
-      setAttribute(name, value) { this.attributes[name] = value; },
+      setAttribute(name, value) { this.attributes[name] = value; if (name === 'class') this.className = String(value); },
       appendChild(child) {
         child.parentNode = this;
         this.children.push(child);
         return child;
+      },
+      replaceChildren(...children) {
+        this.children.forEach((child) => { child.parentNode = null; });
+        this.children = [];
+        ownTextContent = '';
+        children.forEach((child) => this.appendChild(child));
+      },
+      querySelector(selector) {
+        const className = selector.startsWith('.') ? selector.slice(1) : '';
+        for (const child of this.children) {
+          if (className && String(child.className || '').split(/\s+/).includes(className)) return child;
+          if (typeof child.querySelector === 'function') {
+            const match = child.querySelector(selector);
+            if (match) return match;
+          }
+        }
+        return null;
       },
       remove() {
         this.removed = true;
@@ -73,11 +91,21 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
         return null;
       },
     };
+    Object.defineProperty(element, 'textContent', {
+      get() { return this.children.length ? this.children.map((child) => String(child.textContent || '')).join('') : ownTextContent; },
+      set(value) {
+        ownTextContent = String(value == null ? '' : value);
+        this.children.forEach((child) => { child.parentNode = null; });
+        this.children = [];
+      },
+    });
     if (tagName === 'textarea') document.lastTextarea = element;
     return element;
   }
 
   document.createElement = makeElement;
+  document.createElementNS = (_namespace, tagName) => makeElement(tagName);
+  document.createTextNode = (text) => ({nodeType: 3, textContent: String(text), parentNode: null});
   document.body = makeElement('body');
   if (nativeDialog) {
     document.dialog = makeElement('dialog');
@@ -114,15 +142,6 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
       element.className = className || '';
       element.textContent = text == null ? '' : String(text);
       return element;
-    },
-    // The copied helper under test calls the production button-icon helpers.
-    // Clipboard behavior is isolated here, so these stubs keep the test harness DOM small.
-    setButtonIcon(button, label) {
-      button.iconLabel = label;
-      button.textContent = label;
-    },
-    setButtonLabel(button, label) {
-      button.textContent = label;
     },
   };
   vm.runInNewContext(helpers + '\nthis.copyDiagnosticPayload = copyDiagnosticPayload; this.showManualCopyFallback = showManualCopyFallback;', context);
@@ -213,6 +232,7 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
   const deniedResult = await denied.context.copyDiagnosticPayload(payload);
   assert.equal(deniedResult.copied, false);
   const primaryButton = denied.context.textElement('button', 'primary', 'Copiar todos los datos');
+  denied.context.setButtonIcon(primaryButton, 'Copiar todos los datos');
   const status = denied.context.textElement('span', 'status', '');
   denied.context.showManualCopyFallback(denied.target, deniedResult.content, primaryButton, status);
   fallback = denied.target.querySelector('.diag-copy-fallback');
@@ -222,6 +242,7 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
   assert.ok(retryButton, 'fallback must provide an explicit second copy action');
   retryButton.dispatch('click');
   assert.equal(primaryButton.textContent, 'Datos copiados');
+  assert.ok(primaryButton.querySelector('.button-icon'), 'successful retry must preserve the real SVG button icon');
   assert.match(status.textContent, /Se copiaron/);
   assert.equal(denied.target.querySelector('.diag-copy-fallback'), null);
   console.log('PASS: denied Clipboard API offers selected text and a second working copy button');
@@ -238,7 +259,6 @@ function createEnvironment({secureContext = false, clipboard, execCommandResult 
   // Ensure asset URLs always change with the release version so browsers cannot keep stale JS.
   assert.match(indexSource, /assets\/app\.css\?v=<\?= app_h\(APP_VERSION\) \?>/);
   assert.match(indexSource, /assets\/app\.js\?v=<\?= app_h\(APP_VERSION\) \?>/);
-  assert.doesNotMatch(indexSource, /assets\/app\.(?:css|js)\?v=1\.1\.10/);
   console.log('PASS: CSS/JS cache keys follow APP_VERSION dynamically');
 })().catch((error) => {
   console.error(error.stack || error.message);

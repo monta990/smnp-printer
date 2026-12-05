@@ -205,7 +205,7 @@
       var copied = false;
       try { copied = fallbackCopyText(content, retryButton); } catch (error) { copied = false; }
       if (copied) {
-        if (primaryButton) primaryButton.textContent = 'Datos copiados';
+        if (primaryButton) setButtonLabel(primaryButton, 'Datos copiados');
         if (copyStatus) copyStatus.textContent = 'Se copiaron todos los datos del diagnóstico.';
         panel.remove();
       } else {

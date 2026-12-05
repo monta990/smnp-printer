@@ -1,0 +1,11 @@
+{
+  "mocked_snmp": [
+    "snmp-v2c-diagnostic-test.php",
+    "snmp-brother-ql-test.php",
+    "snmp-lexmark-mib-test.php",
+    "snmp-network-mib-test.php",
+    "snmp-vendor-mibs-test.php",
+    "snmp-vendor-expansion-test.php",
+    "snmp-zebra-mib-test.php"
+  ]
+}
