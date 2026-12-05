@@ -32,10 +32,12 @@
 - El ZIP no contiene base de datos, `storage/.application-key`, credenciales ni secretos locales. Durante el despliegue debe conservarse el directorio `storage` existente.
 
 
-## SMNP Printer 1.1.57 validation update
+## SMNP Printer 1.1.58 validation update
 
-- Application version: 1.1.57. SQLite schema target: 11; no new migration.
+- Application version: 1.1.58. SQLite schema target: 11; no new migration.
 - Added a dedicated GLPI REST API V1 session-lifecycle regression test covering the five session-managed entry points, token capture before response validation, cleanup for the previous-ticket status lookup, and reuse of the primary sync session for consumable alerts.
 - Added navigation/icon regression coverage for Home placement, non-clickable branding, SVG helper/styles, and preservation of icons when JavaScript changes button labels.
 - Local preparation previously passed the PHP syntax check, JavaScript syntax check, session-lifecycle assertions, navigation/icon assertions, and ZIP integrity/content checks. Full PHP/SNMP suite and packaging are to be confirmed by the GitHub Actions run attached to the release PR.
+- Added HTTP/HTTPS GLPI V1 regression coverage, including a private IPv4 endpoint under the `/glpi` installation prefix, the HTTP transport warning, and rejection of unsupported schemes.
+- GitHub Actions passed on the final 1.1.58 commit: PHP 8.6 full regression suite, mocked SNMP regression suite, Node.js JavaScript checks and ZIP/repository hygiene.
 - No live GLPI server, IIS deployment, or physical printer test is claimed by these source-level checks.
