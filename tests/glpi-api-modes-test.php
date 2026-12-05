@@ -26,6 +26,8 @@ foreach ($cases as $input => $expected) {
     $check(app_validate_glpi_legacy_base_url($input) === $expected, 'V1 endpoint normalization failed for ' . $input);
 }
 $check(app_validate_glpi_legacy_base_url('javascript://glpi.example.test') === null, 'Non-HTTP schemes must be rejected.');
+$check(app_validate_glpi_legacy_base_url('http://glpi.example.test/api.php/v1') === null, 'Plain HTTP must be rejected because GLPI authentication tokens would otherwise be transmitted without transport encryption.');
+$check(app_glpi_validate_base(['legacy_api_base' => 'http://glpi.example.test/api.php/v1'])[0] === null, 'The GLPI diagnostic must refuse an unencrypted HTTP endpoint before sending credentials.');
 $check(app_validate_glpi_legacy_base_url('https://user:pass@glpi.example.test/api.php') === null, 'URLs with embedded credentials must be rejected.');
 $check(app_glpi_validate_base(['legacy_api_base' => 'https://old.example.test/api.php/v3.0'])[0] === 'https://old.example.test/api.php/v1', 'A legacy saved V3 endpoint must normalize to its V1 endpoint during migration.');
 

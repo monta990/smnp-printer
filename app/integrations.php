@@ -3834,7 +3834,7 @@ function app_glpi_parse_base_url(string $url): ?array
 function app_validate_glpi_legacy_base_url(string $url): ?string
 {
     $parts = app_glpi_parse_base_url($url);
-    if ($parts === null) {
+    if ($parts === null || !str_starts_with(strtolower($parts['origin']), 'https://')) {
         return null;
     }
     $path = $parts['path'];
@@ -3865,12 +3865,9 @@ function app_glpi_validate_base(array $config): array
     if ($normalized === null) {
         return [null, [app_diag_check('URL API heredada V1', 'error', 'Configura una URL válida, por ejemplo https://glpi.midominio.com/api.php/v1 o /apirest.php.')]];
     }
-    $checks = [];
-    if (str_starts_with(strtolower($normalized), 'http://')) {
-        $checks[] = app_diag_check('Cifrado HTTPS', 'warning', 'La URL usa HTTP sin cifrado. Se recomienda HTTPS con un certificado TLS confiable.');
-    } else {
-        $checks[] = app_diag_check('Cifrado HTTPS', 'ok', 'La conexión validará el certificado TLS del servidor.');
-    }
+    $checks = [
+        app_diag_check('Cifrado HTTPS', 'ok', 'La URL utiliza HTTPS y cURL validará el certificado TLS y el nombre del servidor.'),
+    ];
     $checks[] = app_diag_check('Endpoint GLPI seleccionado', 'ok', $normalized);
     return [$normalized, $checks];
 }
