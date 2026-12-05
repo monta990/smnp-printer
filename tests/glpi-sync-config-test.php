@@ -4,8 +4,8 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/app/integrations.php';
 
 if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
-    fwrite(STDOUT, "SKIP: PDO_SQLite is unavailable; V1 configuration migration scenarios require SQLite.\n");
-    exit(0);
+    fwrite(STDERR, "ERROR: PDO_SQLite is required for GLPI configuration migration regression tests.\n");
+    exit(2);
 }
 $db = new PDO('sqlite::memory:');
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

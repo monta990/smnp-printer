@@ -12,8 +12,8 @@ $check = static function (bool $condition, string $message) use (&$assertions): 
 };
 
 if (!function_exists('proc_open')) {
-    fwrite(STDOUT, "SKIP: proc_open is not available; cross-process flock could not be exercised.\n");
-    exit(0);
+    fwrite(STDERR, "ERROR: proc_open is required for the cross-process lock regression test.\n");
+    exit(2);
 }
 
 $token = bin2hex(random_bytes(8));

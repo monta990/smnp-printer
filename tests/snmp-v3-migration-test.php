@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
-    echo "SKIP: PDO_SQLite is not available in this runtime; migration SQL is checked separately.\n";
-    exit(0);
+    fwrite(STDERR, "ERROR: PDO_SQLite is required for this migration regression test.\n");
+    exit(2);
 }
 
 $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
