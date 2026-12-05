@@ -200,7 +200,7 @@ Captura la IP, un nombre identificable y su ubicación. Selecciona el perfil SNM
 En **Configuración → GLPI**:
 
 1. Habilita la API REST nativa en GLPI y permite la autenticación mediante token externo.
-2. Indica la URL V1, por ejemplo `https://glpi.ejemplo.com/api.php/v1`. En instalaciones con la ruta heredada puede usarse `https://glpi.ejemplo.com/apirest.php`.
+2. Configura la URL REST V1 usando HTTP o HTTPS, por ejemplo `http://glpi-servidor/glpi/api.php/v1` en una red local sin TLS o `https://glpi.ejemplo.com/api.php/v1` cuando haya HTTPS. En instalaciones con la ruta heredada también puede usarse `/apirest.php`. HTTP no cifra los tokens; úsalo únicamente en una red confiable.
 3. Captura el User Token del usuario técnico. Configura App-Token solo cuando el servidor GLPI lo requiera.
 4. Ejecuta **Probar conexión GLPI**. El resultado debe indicar que la autenticación y la lectura básica fueron correctas.
 5. Confirma que los activos de impresora ya existen en GLPI y que tienen serie; si se utilizará el mecanismo alternativo, prepara el campo `UUID` con la MAC validada del equipo.
