@@ -1,11 +1,22 @@
 # SMNP Printer
 
-**Versión:** 1.1.57  
-**Propósito:** inventario, supervisión SNMP y sincronización de impresoras con GLPI.  
-**Integración GLPI:** REST API V1 exclusivamente.  
-**Plugin adicional de GLPI:** ninguno.
+**Supervisión centralizada de impresoras de red e integración con GLPI.**
 
-SMNP Printer es una aplicación web en PHP para registrar impresoras de red, consultar su información mediante SNMP, interpretar contadores y consumibles, conservar diagnósticos y sincronizar los datos admitidos con los objetos nativos de GLPI. Está diseñada para ejecutarse en Windows Server con IIS y FastCGI, con una base de datos local SQLite.
+SMNP Printer es una plataforma web para inventariar, supervisar y diagnosticar impresoras de red mediante SNMP, y llevar sus métricas operativas a GLPI utilizando sus recursos nativos. Reúne en una sola consola la identificación de equipos, lectura de contadores y consumibles, análisis de información específica de fabricantes, historial de diagnósticos y automatización de sincronizaciones y alertas.
+
+Está pensada para organizaciones que administran flotas de impresoras de distintos fabricantes y necesitan visibilidad de su estado y consumibles sin desplegar un agente en cada equipo ni instalar un plugin adicional en GLPI. La aplicación consulta las impresoras en modo de solo lectura y deja que GLPI continúe siendo el sistema de inventario y la interfaz de consulta de sus gráficas nativas.
+
+**Propuesta de valor**
+
+- **Visibilidad de la flota:** concentra la información SNMP de impresoras de distintos fabricantes en una consola administrativa.
+- **Métricas útiles:** organiza contadores, consumibles, identidad del dispositivo y datos de red, respetando la semántica publicada por cada firmware.
+- **Integración nativa con GLPI:** actualiza activos de impresora, históricos y consumibles mediante la API REST V1, sin modificar el núcleo ni requerir plugins adicionales.
+- **Automatización operativa:** permite sincronizaciones individuales, globales y programadas, además de alertas configurables para consumibles bajos y pérdida de comunicación SNMP.
+- **Control y trazabilidad:** conserva diagnósticos e historial, verifica la identidad de los activos antes de escribir y protege las credenciales almacenadas.
+
+**Plataforma:** aplicación web PHP para Windows Server, IIS y FastCGI, con SQLite local.  
+**Integración:** GLPI REST API V1 y objetos nativos de GLPI.  
+**Operación SNMP:** consultas de solo lectura; no modifica la configuración de las impresoras.
 
 Este README describe el producto y su funcionamiento actual. Los cambios específicos de cada entrega se documentan en [CHANGELOG.md](CHANGELOG.md); las instrucciones para preparar una entrega y su estado de pruebas están en [HANDOFF.md](HANDOFF.md) y [VALIDATION.md](VALIDATION.md).
 
@@ -250,7 +261,7 @@ Las migraciones locales no eliminan los activos, históricos, consumibles ni cat
 | `storage/.application-key` | Clave local de cifrado de credenciales. Debe respaldarse y protegerse. |
 | `tests/` | Pruebas de regresión y validaciones automatizadas. |
 
-El esquema SQLite objetivo de esta versión es **11**. Las migraciones aplicadas se registran y verifican por checksum; no edites migraciones que ya se hayan ejecutado en una instalación.
+El esquema SQLite se administra mediante migraciones. Las migraciones aplicadas se registran y verifican por checksum; no edites migraciones que ya se hayan ejecutado en una instalación.
 
 ## Diagnóstico y soporte
 
