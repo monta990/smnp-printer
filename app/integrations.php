@@ -7071,6 +7071,9 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
             $counterResult['status'] = 'replacement_deferred';
             $counterResult['glpi_current'] = filter_var($printerData['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
             $counterResult['reason'] = 'Se detectó un cambio de impresora. Se conserva el contador de GLPI del equipo anterior hasta el siguiente día calendario.';
+            // Deferring the replacement is the intended successful outcome for
+            // this detection day, not a failed synchronization.
+            $unchangedCount++;
             $checks[] = app_diag_check($counterCheckLabel, 'warning', $counterResult['reason']);
         } elseif ($counter['value'] !== null) {
             $currentCounter = filter_var($printerData['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
