@@ -157,6 +157,10 @@ alert_check(($result['results'][0]['status'] ?? '') === 'created_linked', 'New e
 // This rule is manufacturer/model independent and must override stale labels.
 $receptacleSemantics = app_snmp_supply_percentage_semantics(4);
 alert_check(
+    app_snmp_supply_class_label(4) === 'Receptáculo (espacio libre)',
+    'Class-4 label must describe free-space semantics without implying that 100% means full.'
+);
+alert_check(
     ($receptacleSemantics['direction'] ?? '') === 'remaining'
         && ($receptacleSemantics['label'] ?? '') === 'Espacio libre restante'
         && ($receptacleSemantics['semantics'] ?? '') === 'remaining_space',
