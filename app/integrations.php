@@ -2907,7 +2907,7 @@ function app_snmp_supply_class_label(?int $class): string
     return match ($class) {
         1 => 'Otro',
         3 => 'Consumible que se agota',
-        4 => 'Receptáculo que se llena',
+        4 => 'Receptáculo (espacio libre)',
         null => 'No publicado',
         default => 'Clase SNMP ' . $class,
     };
