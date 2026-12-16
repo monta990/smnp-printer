@@ -96,6 +96,7 @@ $transport = static function (string $url, string $method, array $headers = [], 
             $linkShouldFail = false;
             return ['status' => 403, 'body' => '{"message":"Forbidden"}', 'json' => ['message' => 'Forbidden']];
         }
+        $input = $payload['input'] ?? [];
         $input['id'] = $itemTicketCreates;
         $itemTicketRelations[] = $input;
         return ['status' => 201, 'body' => json_encode(['id' => $itemTicketCreates]), 'json' => ['id' => $itemTicketCreates]];
