@@ -200,10 +200,21 @@ $oldInterpretation = app_glpi_process_consumable_alerts(
     $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
 );
 alert_check(($oldInterpretation['results'][0]['status'] ?? '') === 'created_linked', 'Regression fixture must reproduce the former false 100%-full alert.');
+$falseTicketId = (int) ($oldInterpretation['results'][0]['ticket_id'] ?? 0);
+alert_check($falseTicketId > 0, 'The former false alert fixture must return its ticket ID.');
+// Simulate the user's email: the old build reported created_linked even though
+// the ticket's Item_Ticket relation is absent in GLPI.
+$itemTicketRelations = array_values(array_filter(
+    $itemTicketRelations,
+    static fn (array $row): bool => (int) ($row['tickets_id'] ?? 0) !== $falseTicketId
+));
+$itemTicketCountBeforeRecovery = $itemTicketCreates;
 $ticketCountAfterFalseAlert = $ticketCreates;
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(100), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $ticketCountAfterFalseAlert, 'A corrected 100%-remaining reading must not create another ticket.');
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'The previous false low episode must rearm when Canon reports 100% free space.');
+alert_check($itemTicketCreates === $itemTicketCountBeforeRecovery + 1, 'Recovery must repair a legacy ticket relation that is missing in GLPI.');
+alert_check(($result['writes'][0]['verified_by_readback'] ?? false) === true, 'A repaired legacy ticket relation must be confirmed by GET.');
 $canonState = app_glpi_consumable_alert_state($db, 5, app_glpi_consumable_alert_key($canonWasteSupply(100)[0]));
 alert_check(is_array($canonState) && (int) $canonState['is_low'] === 0, 'Correcting the direction must clear the false active-alert state without deleting the old ticket.');
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(15), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
