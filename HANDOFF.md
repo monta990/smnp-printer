@@ -1,24 +1,24 @@
-# HANDOFF — SMNP Printer 1.1.59
+# HANDOFF — SMNP Printer 1.1.60
 
-## Current handoff — 1.1.59
+## Current handoff — 1.1.60
 
-- Application version: 1.1.59. SQLite schema target: 12; migration 012 adds local physical-printer identity-cycle state.
+- Application version: 1.1.60. SQLite schema target: 12; migration 012 adds local physical-printer identity-cycle state. This release requires no additional database migration.
 - When a verified printer serial/MAC identity changes, the detection day is kept as the previous physical printer's final GLPI daily history point. The current counter and PrinterLog are not overwritten on that day.
 - Starting on the next GLPI calendar day, a one-time authorized reset writes the new device's published cumulative counters, including lower total/B/W/color/scan/print/copy values. The reset is committed only after the current counter and daily PrinterLog are read back and verified. Monotonic protection resumes afterward.
 - Successful prior glpi_sync_runs are used to bootstrap identity state during upgrade, including a new serial already seen by the previous build on the day of replacement.
-- Canon imageCLASS X MF1538C II Waste Toner is model-specifically interpreted as percentage of free space remaining. Alerts fire at 15% remaining, like toner; generic class-4 receptacles retain their fill-percentage behavior.
-- The official Canon MF1538C II user guide describes the displayed quantity as free space remaining in the waste-toner container. Existing erroneous GLPI tickets are not automatically deleted or closed.
+- All Printer-MIB class-4 supplies are interpreted according to RFC 3805: a class-4 row is a receptacle, and prtMarkerSuppliesLevel reports the free space remaining in that receptacle. The rule is manufacturer/model independent; no Canon-specific exception is used.
+- Diagnostics and tickets label class-4 percentages as **Espacio libre restante**. The configured threshold (15% by default) triggers at or below that remaining-space value; recovery uses the configured hysteresis. A false alert episode created by older fill-percentage logic is rearmed on the next sync once the free-space reading crosses the recovery level. Existing GLPI tickets are not deleted or automatically closed.
 - GLPI integration remains native REST API V1 only. No GLPI plugin is bundled or required.
 - Ticket-to-printer Item_Ticket relations are now read before POST and verified after POST through the native Ticket child collection. Retries detect an already-existing exact relation and do not create duplicate associations. Recovery of an older alert also rechecks and repairs a missing relation that an earlier build may have marked linked without read-back.
-- Regression coverage was added for identity-cycle day boundaries, authorized lower PrinterLog writes, Canon waste-toner direction/threshold, and verified/idempotent ticket associations. GitHub Actions must complete on the pull request before deployment.
+- Regression coverage includes physical identity cycles, class-4 semantics across manufacturers, threshold/hysteresis behavior, recovery of a legacy false alert and verified/idempotent ticket associations. GitHub Actions must complete on the pull request before deployment.
 
-## Deployment notes for 1.1.59
+## Deployment notes for 1.1.60
 
 1. Back up the full existing storage directory, especially printers.sqlite and .application-key.
 2. Deploy over the existing application directory without replacing the storage directory.
 3. Open the application once so migration 012 is applied automatically.
 4. Verify one replacement scenario: the detection-day row stays unchanged; the following GLPI day creates the new lower counter point and updates last_pages_counter.
-5. For Canon MF1538C II, verify the waste-toner free-space reading. At 100% no alert is created; at 15% remaining an alert is created. Close the already-created false ticket manually if it is still open.
+5. For any class-4 receptacle, verify that the diagnostic says “Espacio libre restante”: 100% must not trigger an alert and 15% remaining must trigger one. Close the already-created false ticket manually if it is still open.
 
 
 ## Release
