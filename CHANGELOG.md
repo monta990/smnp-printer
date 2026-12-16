@@ -2,7 +2,16 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.58:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.59:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.59 - 2026-12-16
+
+- Se añadió un ciclo de identidad física por impresora local. Cuando cambia el número de serie o la identidad MAC/UUID, el día de detección conserva intactos el contador actual y el PrinterLog final del equipo anterior.
+- Desde el siguiente día calendario de GLPI, se autoriza una sola transición controlada: last_pages_counter y todos los contadores SNMP publicados (total, B/N, color, escaneos, impresiones y copias) pueden comenzar con valores inferiores. La transición solo se confirma después de verificar ambos recursos mediante GET; después vuelven a operar las protecciones monotónicas normales.
+- La migración SQLite 012 guarda la identidad activa, la nueva identidad pendiente y la fecha efectiva. En instalaciones actualizadas, el estado inicial también se reconstruye desde los resultados exitosos anteriores de glpi_sync_runs, por lo que no se pierde una sustitución detectada justo antes de instalar esta versión.
+- Se corrigió la semántica del depósito de tóner residual de Canon imageCLASS X MF1538C II. Para este modelo, el porcentaje SNMP del depósito corresponde al espacio libre restante (no al nivel de llenado): la alerta se activa al 15 % restante, igual que los cartuchos de tóner. El manual oficial de Canon confirma que el equipo muestra el espacio libre restante.
+- El estado de una alerta anterior generada por la interpretación invertida se rearma cuando la lectura corregida vuelve a 100 % de espacio libre. Los tickets ya creados no se eliminan ni se cierran automáticamente.
+- Versión de aplicación: 1.1.59; esquema SQLite: 12.
 
 ## 1.1.58 - 2026-12-05
 
