@@ -7,7 +7,7 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 ## 1.1.60 - 2026-12-16
 
 - Se alineó la interpretación de los consumibles Printer-MIB con RFC 3805. Para `prtMarkerSuppliesClass = 4` (`receptacleThatIsFilled`), `prtMarkerSuppliesLevel` representa el espacio libre restante del receptáculo, no el porcentaje de residuo acumulado.
-- La regla aplica a todos los fabricantes, modelos y descripciones; se eliminó la excepción exclusiva de Canon MF1538C II. El diagnóstico muestra explícitamente **Espacio libre restante** para clase SNMP 4.
+- La regla aplica a todos los fabricantes, modelos y descripciones; se eliminó la excepción exclusiva de Canon MF1538C II. La clase se etiqueta **Receptáculo (espacio libre)** y el porcentaje **Espacio libre restante**, para dejar claro que un 100 % representa disponibilidad y no llenado.
 - Las alertas de cualquier receptáculo clase 4 utilizan el umbral configurado de espacio libre restante (15 % por defecto); se activa al alcanzar ese porcentaje o menos y se rearma al superar la histéresis.
 - Las etiquetas y metadatos heredados que indiquen porcentaje de llenado se normalizan por clase SNMP para evitar alertas falsas. Los episodios incorrectos anteriores se rearman en la siguiente sincronización cuando el espacio libre vuelve a estar por encima del umbral de recuperación; los tickets ya creados no se eliminan ni se cierran automáticamente.
 - Versión de aplicación: 1.1.60; esquema SQLite: 12 (sin migración).
