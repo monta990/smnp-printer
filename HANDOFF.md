@@ -9,7 +9,7 @@
 - Canon imageCLASS X MF1538C II Waste Toner is model-specifically interpreted as percentage of free space remaining. Alerts fire at 15% remaining, like toner; generic class-4 receptacles retain their fill-percentage behavior.
 - The official Canon MF1538C II user guide describes the displayed quantity as free space remaining in the waste-toner container. Existing erroneous GLPI tickets are not automatically deleted or closed.
 - GLPI integration remains native REST API V1 only. No GLPI plugin is bundled or required.
-- Ticket-to-printer Item_Ticket relations are now read before POST and verified after POST through the native Ticket child collection. Retries detect an already-existing exact relation and do not create duplicate associations.
+- Ticket-to-printer Item_Ticket relations are now read before POST and verified after POST through the native Ticket child collection. Retries detect an already-existing exact relation and do not create duplicate associations. Recovery of an older alert also rechecks and repairs a missing relation that an earlier build may have marked linked without read-back.
 - Regression coverage was added for identity-cycle day boundaries, authorized lower PrinterLog writes, Canon waste-toner direction/threshold, and verified/idempotent ticket associations. GitHub Actions must complete on the pull request before deployment.
 
 ## Deployment notes for 1.1.59
