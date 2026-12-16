@@ -2907,7 +2907,7 @@ function app_snmp_supply_class_label(?int $class): string
     return match ($class) {
         1 => 'Otro',
         3 => 'Consumible que se agota',
-        4 => 'Depósito que se rellena',
+        4 => 'Receptáculo que se llena',
         null => 'No publicado',
         default => 'Clase SNMP ' . $class,
     };
@@ -2922,25 +2922,29 @@ function app_snmp_supply_class_label(?int $class): string
  *
  * @return array{direction:string,label:string,semantics:string}
  */
-function app_snmp_supply_percentage_semantics(array $device, ?int $class, ?int $type, string $description): array
+/**
+ * Resolve Printer-MIB supply percentage semantics according to RFC 3805.
+ *
+ * Class 4 (receptacleThatIsFilled) identifies a receptacle. RFC 3805 defines
+ * prtMarkerSuppliesLevel as the remaining space for a receptacle, regardless
+ * of manufacturer, model, supply type or localized description.
+ *
+ * @return array{direction:string,label:string,semantics:string}
+ */
+function app_snmp_supply_percentage_semantics(?int $class): array
 {
-    $modelText = implode(' ', array_map(
-        static fn (string $key): string => trim((string) ($device[$key] ?? '')),
-        ['description', 'hostname', 'snmp_printer_name']
-    ));
-    $objectId = app_snmp_normalize_oid((string) ($device['object_id'] ?? ''));
-    $isMf1538Cii = preg_match('/\\bMF1538C\\s*II\\b/i', $modelText) === 1
-        && $objectId === '1.3.6.1.4.1.1602.4.7';
-    $isWasteToner = preg_match('/\\b(?:waste\\s+toner|toner\\s+residual)\\b/iu', $description) === 1;
-
-    if ($isMf1538Cii && $class === 4 && $type === 4 && $isWasteToner) {
-        return ['direction' => 'remaining', 'label' => 'Espacio libre restante', 'semantics' => 'remaining_space'];
+    if ($class === 4) {
+        return [
+            'direction' => 'remaining',
+            'label' => 'Espacio libre restante',
+            'semantics' => 'remaining_space',
+        ];
     }
-    $isFilledReceptacle = $class === 4;
+
     return [
-        'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
-        'label' => $isFilledReceptacle ? 'Nivel de llenado' : 'Vida restante',
-        'semantics' => $isFilledReceptacle ? 'filled' : 'remaining_life',
+        'direction' => 'remaining',
+        'label' => 'Vida restante',
+        'semantics' => 'remaining_life',
     ];
 }
 
@@ -3507,7 +3511,7 @@ function app_diagnose_snmp(array $printer, array $config): array
             }
             $percentage = app_snmp_supply_percentage($level, $maximum, $unit);
             $percentageMethod = app_snmp_supply_percentage_method($unit, $maximum, $level);
-            $percentageSemantics = app_snmp_supply_percentage_semantics($device, $class, $type, $label);
+            $percentageSemantics = app_snmp_supply_percentage_semantics($class);
             $percentageMethodLabel = match ($percentageMethod) {
                 'reported' => 'Valor informado directamente por SNMP (unidad porcentaje, código 19).',
                 'calculated' => 'Calculado a partir del nivel y la capacidad máxima: nivel / capacidad × 100.',
@@ -6477,8 +6481,7 @@ function app_glpi_process_consumable_alerts(
     $writes = [];
     $failures = 0;
     $measurableCount = 0;
-    $filledReceptacleCount = 0;
-    $remainingSpaceReceptacleCount = 0;
+    $receptacleCount = 0;
     $now = gmdate('Y-m-d H:i:s');
 
     foreach ($supplies as $supply) {
@@ -6490,24 +6493,22 @@ function app_glpi_process_consumable_alerts(
             continue;
         }
         $measurableCount++;
-        $reportedDirection = (string) ($supply['percentage_direction'] ?? '');
-        if (!in_array($reportedDirection, ['filled', 'remaining'], true)) {
-            $reportedDirection = (int) ($supply['class'] ?? 0) === 4 ? 'filled' : 'remaining';
-        }
-        $isFilledReceptacle = $reportedDirection === 'filled';
-        $isRemainingSpace = (string) ($supply['percentage_semantics'] ?? '') === 'remaining_space';
-        $percentageLabel = trim((string) ($supply['percentage_label'] ?? ''));
-        if ($percentageLabel === '') {
-            $percentageLabel = $isFilledReceptacle ? 'Nivel de llenado' : 'Vida restante';
-        }
         $isReceptacle = (int) ($supply['class'] ?? 0) === 4;
-        if ($isFilledReceptacle) {
-            $filledReceptacleCount++;
-        } elseif ($isReceptacle && $isRemainingSpace) {
-            $remainingSpaceReceptacleCount++;
+        $percentageDirection = 'remaining';
+        $percentageLabel = trim((string) ($supply['percentage_label'] ?? ''));
+        if ($isReceptacle) {
+            // Class 4 is a receptacle; RFC 3805 says this level is free space,
+            // not the amount of waste already collected. Override legacy or
+            // vendor-specific direction/labels to keep the alert unambiguous.
+            $receptacleCount++;
+            $percentageLabel = 'Espacio libre restante';
+        } elseif ($percentageLabel === '') {
+            $percentageLabel = 'Vida restante';
         }
-        $supplyThreshold = $isFilledReceptacle ? max(1, 100 - $threshold) : $threshold;
-        $supplyRecoveryThreshold = $isFilledReceptacle ? 100 - $recoveryThreshold : $recoveryThreshold;
+        // The configured threshold always applies to the reported remaining
+        // percentage: alert at/below the threshold and recover above hysteresis.
+        $supplyThreshold = $threshold;
+        $supplyRecoveryThreshold = $recoveryThreshold;
         $key = app_glpi_consumable_alert_key($supply);
         $description = trim((string) ($supply['description'] ?? ''));
         $colorant = trim((string) ($supply['colorant'] ?? ''));
@@ -6521,12 +6522,8 @@ function app_glpi_process_consumable_alerts(
         $lastError = '';
         $status = (string) ($existing['status'] ?? 'normal');
 
-        $hasRecovered = $isFilledReceptacle
-            ? $percentage <= $supplyRecoveryThreshold
-            : $percentage >= $supplyRecoveryThreshold;
-        $hasNotReachedThreshold = $isFilledReceptacle
-            ? $percentage < $supplyThreshold
-            : $percentage > $supplyThreshold;
+        $hasRecovered = $percentage >= $supplyRecoveryThreshold;
+        $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
         if ($hasRecovered) {
             // Verify even older ticket links that were marked successful by a
@@ -6574,7 +6571,7 @@ function app_glpi_process_consumable_alerts(
                 'consumable' => $name,
                 'percentage' => (int) $percentage,
                 'threshold' => $supplyThreshold,
-                'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
+                'direction' => $percentageDirection,
                 'percentage_label' => $percentageLabel,
                 'status' => $recoveryStatus,
                 'ticket_id' => $ticketId,
@@ -6604,7 +6601,7 @@ function app_glpi_process_consumable_alerts(
                     'consumable' => $name,
                     'percentage' => (int) $percentage,
                     'threshold' => $supplyThreshold,
-                    'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
+                    'direction' => $percentageDirection,
                     'percentage_label' => $percentageLabel,
                     'status' => 'creation_not_verified',
                     'ticket_id' => null,
@@ -6645,7 +6642,7 @@ function app_glpi_process_consumable_alerts(
                 'consumable' => $name,
                 'percentage' => (int) $percentage,
                 'threshold' => $supplyThreshold,
-                'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
+                'direction' => $percentageDirection,
                 'percentage_label' => $percentageLabel,
                 'status' => $ticketLinked ? 'already_created_linked' : 'created_link_pending',
                 'ticket_id' => $ticketId,
@@ -6738,7 +6735,7 @@ function app_glpi_process_consumable_alerts(
             'Impresora GLPI: ' . $printerName . ' (#' . $glpiPrinterId . ')',
             'Consumible: ' . $name,
             $percentageLabel . ' reportado por SNMP: ' . $percentage . ' %',
-            'Umbral de alerta: ' . $supplyThreshold . ' %' . ($isFilledReceptacle ? ' de llenado' : ($isRemainingSpace ? ' de espacio libre restante' : ' de vida restante')),
+            'Umbral de alerta: ' . $supplyThreshold . ' %' . ($isReceptacle ? ' de espacio libre restante' : ' de vida restante'),
             'Fecha de detección (UTC): ' . $now,
         ];
         if ($serial !== '') {
@@ -6771,7 +6768,7 @@ function app_glpi_process_consumable_alerts(
                 true, null, false, 'creation_uncertain', $lastError, $triggeredAt, null
             );
             $failures++;
-            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $isFilledReceptacle ? 'filled' : 'remaining', 'status' => 'creation_uncertain', 'ticket_id' => null, 'message' => $lastError];
+            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $percentageDirection, 'status' => 'creation_uncertain', 'ticket_id' => null, 'message' => $lastError];
             continue;
         }
 
@@ -6795,7 +6792,7 @@ function app_glpi_process_consumable_alerts(
                 'consumable' => $name,
                 'percentage' => (int) $percentage,
                 'threshold' => $supplyThreshold,
-                'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
+                'direction' => $percentageDirection,
                 'percentage_label' => $percentageLabel,
                 'status' => $definitivelyRejected ? 'creation_rejected_retryable' : 'creation_uncertain',
                 'ticket_id' => null,
@@ -6812,7 +6809,7 @@ function app_glpi_process_consumable_alerts(
                 true, null, false, 'creation_id_missing', $lastError, $triggeredAt, null
             );
             $failures++;
-            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $isFilledReceptacle ? 'filled' : 'remaining', 'status' => 'creation_id_missing', 'ticket_id' => null, 'message' => $lastError];
+            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $percentageDirection, 'status' => 'creation_id_missing', 'ticket_id' => null, 'message' => $lastError];
             continue;
         }
 
@@ -6843,7 +6840,7 @@ function app_glpi_process_consumable_alerts(
             'threshold' => $supplyThreshold,
             'status' => $ticketLinked ? 'created_linked' : 'created_link_pending',
             'ticket_id' => $ticketId,
-            'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
+            'direction' => $percentageDirection,
             'percentage_label' => $percentageLabel,
             'message' => 'Ticket de solicitud #' . $ticketId . ' creado' . ($ticketLinked ? ' y relacionado con la impresora.' : ', pero no se pudo confirmar la relación con la impresora: ' . $linkMessage),
         ];
@@ -6853,8 +6850,7 @@ function app_glpi_process_consumable_alerts(
         ? 'No se recibieron niveles porcentuales de consumibles; no se generaron tickets.'
         : count($results) . ' resultado(s) de alerta procesado(s) a partir de ' . $measurableCount
             . ' consumible(s) medible(s). Vida restante: alerta en ' . $threshold . ' % o menos.'
-            . ($filledReceptacleCount > 0 ? ' Depósitos con porcentaje de llenado: alerta al alcanzar ' . (100 - $threshold) . ' % o más.' : '')
-            . ($remainingSpaceReceptacleCount > 0 ? ' Depósitos Canon MF1538C II con espacio libre restante: alerta en ' . $threshold . ' % o menos.' : '')
+            . ($receptacleCount > 0 ? ' Receptáculos clase SNMP 4 (RFC 3805): el porcentaje indica espacio libre restante; alerta en ' . $threshold . ' % o menos.' : '')
             . ' Rearme con histéresis.';
 
     return ['enabled' => true, 'results' => $results, 'failures' => $failures, 'writes' => $writes, 'message' => $message];
