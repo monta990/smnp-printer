@@ -6529,28 +6529,57 @@ function app_glpi_process_consumable_alerts(
             : $percentage > $supplyThreshold;
 
         if ($hasRecovered) {
-            if ($wasLow) {
-                app_glpi_store_consumable_alert_state(
-                    $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                    false, $ticketId, $ticketLinked, 'recovered', '', $triggeredAt, $now
-                );
-                $results[] = [
-                    'consumable' => $name,
-                    'percentage' => (int) $percentage,
-                    'threshold' => $supplyThreshold,
-                    'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
-                    'percentage_label' => $percentageLabel,
-                    'status' => 'recovered',
-                    'ticket_id' => $ticketId,
-                    'message' => 'El nivel se recuperó a ' . $percentage . ' %; la alerta quedó rearmada. El ticket GLPI no se cierra automáticamente.',
-                ];
-            } elseif (is_array($existing)) {
-                app_glpi_store_consumable_alert_state(
-                    $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                    false, $ticketId, $ticketLinked, $status, (string) ($existing['last_error'] ?? ''),
-                    $triggeredAt, $recoveredAt
-                );
+            // Verify even older ticket links that were marked successful by a
+            // prior build based only on the POST status. Repair a missing relation
+            // without duplicating it, then retain the recovered alert episode.
+            if ($ticketId !== null) {
+                try {
+                    $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                    $ticketLinked = $link['success'];
+                    if ($ticketLinked) {
+                        $lastError = '';
+                        if (!empty($link['created'])) {
+                            $writes[] = [
+                                'method' => 'POST',
+                                'resource' => 'Item_Ticket',
+                                'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
+                                'verified_by_readback' => true,
+                            ];
+                        }
+                    } else {
+                        $lastError = $link['message'];
+                        $failures++;
+                    }
+                } catch (Throwable $exception) {
+                    $ticketLinked = false;
+                    $lastError = $exception->getMessage();
+                    $failures++;
+                }
             }
+
+            $recoveryStatus = ($ticketId === null || $ticketLinked) ? 'recovered' : 'recovered_link_pending';
+            $recoveryMessage = 'El nivel se recuperó a ' . $percentage . ' %; la alerta quedó rearmada. El ticket GLPI no se cierra automáticamente.';
+            if ($ticketId !== null && !$ticketLinked) {
+                $recoveryMessage .= ' No se pudo confirmar la relación del ticket con la impresora: ' . $lastError;
+            } elseif ($ticketId !== null) {
+                $recoveryMessage .= ' La relación del ticket con la impresora quedó verificada mediante GET.';
+            }
+
+            app_glpi_store_consumable_alert_state(
+                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                false, $ticketId, $ticketLinked, $recoveryStatus, $lastError, $triggeredAt,
+                $wasLow ? $now : $recoveredAt
+            );
+            $results[] = [
+                'consumable' => $name,
+                'percentage' => (int) $percentage,
+                'threshold' => $supplyThreshold,
+                'direction' => $isFilledReceptacle ? 'filled' : 'remaining',
+                'percentage_label' => $percentageLabel,
+                'status' => $recoveryStatus,
+                'ticket_id' => $ticketId,
+                'message' => $recoveryMessage,
+            ];
             continue;
         }
 
