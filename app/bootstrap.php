@@ -7,7 +7,7 @@ declare(strict_types=1);
  */
 
 const APP_NAME = 'SMNP Printer';
-const APP_VERSION = '1.1.59';
+const APP_VERSION = '1.1.60';
 const APP_SCHEMA_TARGET = 12;
 const APP_ENCRYPTION_CONTEXT = 'SMNP Printer settings';
 const APP_ENCRYPTION_CONTEXT_LEGACY = 'Printer IP Manager settings';
