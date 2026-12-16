@@ -152,74 +152,95 @@ alert_check($ticketCreates === 3, 'A terminal prior ticket allows a new ticket f
 alert_check(($result['results'][0]['status'] ?? '') === 'created_linked', 'New episode after terminal ticket should create and link a new ticket.');
 
 
-// Filled receptacles report the percentage of capacity used, so their alert
-// threshold is inverted relative to supplies with remaining-life percentages.
+// RFC 3805: prtMarkerSuppliesClass=4 denotes a receptacle, and
+// prtMarkerSuppliesLevel reports the free space remaining in that receptacle.
+// This rule is manufacturer/model independent and must override stale labels.
+$receptacleSemantics = app_snmp_supply_percentage_semantics(4);
+alert_check(
+    ($receptacleSemantics['direction'] ?? '') === 'remaining'
+        && ($receptacleSemantics['label'] ?? '') === 'Espacio libre restante'
+        && ($receptacleSemantics['semantics'] ?? '') === 'remaining_space',
+    'Every class-4 supply must expose remaining free space semantics according to RFC 3805.'
+);
+$otherManufacturerSemantics = app_snmp_supply_percentage_semantics(4);
+alert_check($otherManufacturerSemantics === $receptacleSemantics, 'Class-4 receptacle semantics must not depend on manufacturer or model.');
+$consumedSupplySemantics = app_snmp_supply_percentage_semantics(3);
+alert_check(
+    ($consumedSupplySemantics['direction'] ?? '') === 'remaining'
+        && ($consumedSupplySemantics['label'] ?? '') === 'Vida restante',
+    'Consumed supplies must retain remaining-life semantics.'
+);
+
 $wasteSupply = static fn (int $percentage): array => [[
     'index' => '2.1.1',
     'type' => 4,
     'class' => 4,
     'description' => 'Waste Toner Container',
     'percentage' => $percentage,
+    // Simulate stale/vendor-specific metadata: class 4 must take precedence.
+    'percentage_direction' => 'filled',
+    'percentage_label' => 'Nivel de llenado',
+    'percentage_semantics' => 'filled',
 ]];
 $printerThree = ['id' => 3, 'name' => 'Printer Three', 'ip_address' => '10.10.1.22'];
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(84), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check($ticketCreates === 3, 'Filled receptacle below 85% must not trigger a ticket with a 15% remaining-life setting.');
-$result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(85), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check($ticketCreates === 4, 'Filled receptacle reaching 85% full must trigger one ticket.');
-alert_check(($result['results'][0]['direction'] ?? '') === 'filled', 'Receptacle alerts must expose filled-level direction.');
-alert_check((int) ($result['results'][0]['threshold'] ?? 0) === 85, 'Receptacle alert threshold must be inverted to 85% full.');
+alert_check($ticketCreates === 3, 'A class-4 receptacle with 84% free space must not trigger a 15%-remaining alert.');
+$result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(15), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check($ticketCreates === 4, 'A class-4 receptacle at 15% free space must trigger one ticket.');
+alert_check(($result['results'][0]['direction'] ?? '') === 'remaining', 'Class-4 alert direction must be remaining, not filled.');
+alert_check(($result['results'][0]['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 alert text must say free space remaining.');
+alert_check((int) ($result['results'][0]['threshold'] ?? 0) === 15, 'Class-4 receptacle threshold must use the configured 15% remaining value.');
+$result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(100), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'A 100%-free class-4 receptacle reading must rearm the alert.');
+alert_check($ticketCreates === 4, 'A healthy 100%-free receptacle must not create another ticket.');
 
-// Canon MF1538C II exposes the waste-toner box's remaining free space.
-// A full 100% free-space reading must not open an alert; 15% remaining must.
-$canonDevice = [
-    'description' => 'Canon MF1538C II /P',
-    'hostname' => 'MF1538C II',
-    'object_id' => 'iso.3.6.1.4.1.1602.4.7',
-];
-$canonSemantics = app_snmp_supply_percentage_semantics($canonDevice, 4, 4, 'Waste Toner');
-alert_check(($canonSemantics['direction'] ?? '') === 'remaining' && ($canonSemantics['semantics'] ?? '') === 'remaining_space', 'Canon MF1538C II waste-toner level must represent free space remaining, not fill percentage.');
-$otherCanonSemantics = app_snmp_supply_percentage_semantics([
-    'description' => 'Canon imageRUNNER other model',
-    'object_id' => 'iso.3.6.1.4.1.1602.4.99',
-], 4, 4, 'Waste Toner');
-alert_check(($otherCanonSemantics['direction'] ?? '') === 'filled', 'The MF1538C II exception must not change the default direction for other Canon printers.');
+// Simulate an old version's false alert at 100%: the previous build stored
+// class-4 as 100%-full. The corrected semantics must recover it and repair the
+// old ticket's association without creating a duplicate ticket.
 $canonWasteSupply = static fn (int $percentage): array => [[
     'index' => '1.5',
     'type' => 4,
     'class' => 4,
     'description' => 'Waste Toner',
     'percentage' => $percentage,
-    'percentage_direction' => $canonSemantics['direction'],
-    'percentage_label' => $canonSemantics['label'],
-    'percentage_semantics' => $canonSemantics['semantics'],
+    'percentage_direction' => 'filled',
+    'percentage_label' => 'Nivel de llenado',
+    'percentage_semantics' => 'filled',
 ]];
 $canonPrinter = ['id' => 5, 'name' => 'Canon MF1538C II', 'ip_address' => '10.10.1.24'];
-$oldInterpretation = app_glpi_process_consumable_alerts(
-    $db, $config,
-    [[ 'index' => '1.5', 'type' => 4, 'class' => 4, 'description' => 'Waste Toner', 'percentage' => 100 ]],
-    $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+$legacyTicketId = 1591;
+$legacySupply = $canonWasteSupply(100)[0];
+app_glpi_store_consumable_alert_state(
+    $db,
+    5,
+    app_glpi_consumable_alert_key($legacySupply),
+    'Waste Toner',
+    100,
+    85,
+    true,
+    $legacyTicketId,
+    true,
+    'created_linked',
+    'Legacy class-4 fill-percentage interpretation',
+    gmdate('Y-m-d H:i:s'),
+    null
 );
-alert_check(($oldInterpretation['results'][0]['status'] ?? '') === 'created_linked', 'Regression fixture must reproduce the former false 100%-full alert.');
-$falseTicketId = (int) ($oldInterpretation['results'][0]['ticket_id'] ?? 0);
-alert_check($falseTicketId > 0, 'The former false alert fixture must return its ticket ID.');
-// Simulate the user's email: the old build reported created_linked even though
-// the ticket's Item_Ticket relation is absent in GLPI.
 $itemTicketRelations = array_values(array_filter(
     $itemTicketRelations,
-    static fn (array $row): bool => (int) ($row['tickets_id'] ?? 0) !== $falseTicketId
+    static fn (array $row): bool => (int) ($row['tickets_id'] ?? 0) !== $legacyTicketId
 ));
 $itemTicketCountBeforeRecovery = $itemTicketCreates;
-$ticketCountAfterFalseAlert = $ticketCreates;
+$ticketCountBeforeRecovery = $ticketCreates;
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(100), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check($ticketCreates === $ticketCountAfterFalseAlert, 'A corrected 100%-remaining reading must not create another ticket.');
-alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'The previous false low episode must rearm when Canon reports 100% free space.');
+alert_check($ticketCreates === $ticketCountBeforeRecovery, 'Correcting the class-4 interpretation at 100% remaining must not create another ticket.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'A legacy false 100%-full alert must rearm at 100% free space.');
 alert_check($itemTicketCreates === $itemTicketCountBeforeRecovery + 1, 'Recovery must repair a legacy ticket relation that is missing in GLPI.');
 alert_check(($result['writes'][0]['verified_by_readback'] ?? false) === true, 'A repaired legacy ticket relation must be confirmed by GET.');
-$canonState = app_glpi_consumable_alert_state($db, 5, app_glpi_consumable_alert_key($canonWasteSupply(100)[0]));
-alert_check(is_array($canonState) && (int) $canonState['is_low'] === 0, 'Correcting the direction must clear the false active-alert state without deleting the old ticket.');
+$canonState = app_glpi_consumable_alert_state($db, 5, app_glpi_consumable_alert_key($legacySupply));
+alert_check(is_array($canonState) && (int) $canonState['is_low'] === 0, 'Correcting class-4 direction must clear the false active-alert state without deleting its ticket.');
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(15), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check(($result['results'][0]['direction'] ?? '') === 'remaining' && (int) ($result['results'][0]['threshold'] ?? 0) === 15, 'Canon MF1538C II waste-toner alert must use the same 15% remaining threshold as toner.');
-alert_check(str_contains((string) ($result['results'][0]['message'] ?? ''), 'Ticket'), 'A 15%-remaining Canon waste-toner reading must create a ticket after the false alert is rearmed.');
+alert_check(($result['results'][0]['direction'] ?? '') === 'remaining' && (int) ($result['results'][0]['threshold'] ?? 0) === 15, 'Canon class-4 waste-toner alert must use the same 15% remaining threshold as all receptacles.');
+alert_check(str_contains((string) ($result['results'][0]['message'] ?? ''), 'Ticket'), 'A 15%-remaining Canon waste-toner reading must create/reuse its demand ticket after the false alert is rearmed.');
 
 $otherClassWasteType = [[
     'index' => '2.1.2',
@@ -229,7 +250,7 @@ $otherClassWasteType = [[
     'percentage' => 10,
 ]];
 $result = app_glpi_process_consumable_alerts($db, $config, $otherClassWasteType, $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check($ticketCreates === 7, 'Supply type 4 must not invert the threshold when the class is not receptacleThatIsFilled.');
+alert_check($ticketCreates === 6, 'Supply type 4 must not change remaining-life semantics when the class is not receptacleThatIsFilled.');
 alert_check(($result['results'][0]['direction'] ?? '') === 'remaining', 'Only the MIB supply class, not its separate type value, determines fill direction.');
 
 // A definitive 4xx rejection can be retried on the next ordinary sync after permissions are fixed.
