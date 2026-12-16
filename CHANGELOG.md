@@ -11,6 +11,7 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 - La migración SQLite 012 guarda la identidad activa, la nueva identidad pendiente y la fecha efectiva. En instalaciones actualizadas, el estado inicial también se reconstruye desde los resultados exitosos anteriores de glpi_sync_runs, por lo que no se pierde una sustitución detectada justo antes de instalar esta versión.
 - Se corrigió la semántica del depósito de tóner residual de Canon imageCLASS X MF1538C II. Para este modelo, el porcentaje SNMP del depósito corresponde al espacio libre restante (no al nivel de llenado): la alerta se activa al 15 % restante, igual que los cartuchos de tóner. El manual oficial de Canon confirma que el equipo muestra el espacio libre restante.
 - El estado de una alerta anterior generada por la interpretación invertida se rearma cuando la lectura corregida vuelve a 100 % de espacio libre. Los tickets ya creados no se eliminan ni se cierran automáticamente.
+- Las relaciones de tickets de consumibles ahora se leen antes del POST y se verifican después mediante GET sobre Ticket/Item_Ticket. Los reintentos detectan primero si la relación exacta ya existe y no vuelven a crearla.
 - Versión de aplicación: 1.1.59; esquema SQLite: 12.
 
 ## 1.1.58 - 2026-12-05
