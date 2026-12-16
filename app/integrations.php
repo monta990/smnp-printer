@@ -6358,7 +6358,45 @@ function app_glpi_consumable_ticket_is_terminal(callable $request, string $base,
     return in_array((int) $status, [5, 6], true);
 }
 
-/** Associate a native GLPI ticket with the existing native Printer asset. */
+/**
+ * Verify the exact Printer relation below a native GLPI Ticket.
+ *
+ * @return array{success:bool,exists:bool,message:string}
+ */
+function app_glpi_read_consumable_ticket_printer_relation(
+    callable $request,
+    string $base,
+    array $headers,
+    int $ticketId,
+    int $glpiPrinterId
+): array {
+    $url = $base . '/Ticket/' . $ticketId . '/Item_Ticket/?range=0-99&get_hateoas=false';
+    $response = $request($url, 'GET', $headers);
+    if ((int) ($response['status'] ?? 0) < 200
+        || (int) ($response['status'] ?? 0) >= 300
+        || !is_array($response['json'] ?? null)) {
+        return ['success' => false, 'exists' => false, 'message' => 'No se pudo leer la relación Item_Ticket del ticket #' . $ticketId . ': ' . app_glpi_safe_message($response)];
+    }
+
+    $rows = app_glpi_sync_child_rows($response['json']);
+    $total = app_glpi_response_collection_total($response);
+    if ($total !== null && $total > count($rows)) {
+        return ['success' => false, 'exists' => false, 'message' => 'GLPI devolvió una lista Item_Ticket incompleta para el ticket #' . $ticketId . '.'];
+    }
+    foreach ($rows as $row) {
+        $rowTicketId = filter_var($row['tickets_id'] ?? null, FILTER_VALIDATE_INT);
+        $rowPrinterId = filter_var($row['items_id'] ?? null, FILTER_VALIDATE_INT);
+        if (($row['itemtype'] ?? null) === 'Printer'
+            && $rowTicketId !== false && $rowTicketId !== null && (int) $rowTicketId === $ticketId
+            && $rowPrinterId !== false && $rowPrinterId !== null && (int) $rowPrinterId === $glpiPrinterId) {
+            return ['success' => true, 'exists' => true, 'message' => 'El ticket ya está asociado a la impresora GLPI #' . $glpiPrinterId . '.'];
+        }
+    }
+
+    return ['success' => true, 'exists' => false, 'message' => 'La relación exacta con la impresora todavía no existe.'];
+}
+
+/** Associate a native GLPI ticket with the existing native Printer asset and verify it by read-back. */
 function app_glpi_attach_consumable_ticket(
     callable $request,
     string $base,
@@ -6366,6 +6404,15 @@ function app_glpi_attach_consumable_ticket(
     int $ticketId,
     int $glpiPrinterId
 ): array {
+    // Read first so retries after an ambiguous POST never create duplicate relations.
+    $before = app_glpi_read_consumable_ticket_printer_relation($request, $base, $headers, $ticketId, $glpiPrinterId);
+    if (!$before['success']) {
+        return ['success' => false, 'message' => $before['message']];
+    }
+    if ($before['exists']) {
+        return ['success' => true, 'verified_by_readback' => true, 'message' => $before['message']];
+    }
+
     $payload = json_encode([
         'input' => [
             'tickets_id' => $ticketId,
@@ -6374,10 +6421,19 @@ function app_glpi_attach_consumable_ticket(
         ],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     $response = $request($base . '/Item_Ticket/', 'POST', $headers, $payload);
-    if (app_glpi_sync_response_ok($response)) {
-        return ['success' => true, 'message' => 'El ticket quedó relacionado con la impresora mediante Item_Ticket.'];
+    if (!app_glpi_sync_response_ok($response)) {
+        return ['success' => false, 'message' => app_glpi_safe_message($response)];
     }
-    return ['success' => false, 'message' => app_glpi_safe_message($response)];
+
+    $after = app_glpi_read_consumable_ticket_printer_relation($request, $base, $headers, $ticketId, $glpiPrinterId);
+    if (!$after['success']) {
+        return ['success' => false, 'message' => 'GLPI aceptó la relación, pero no fue posible verificarla mediante GET: ' . $after['message']];
+    }
+    if (!$after['exists']) {
+        return ['success' => false, 'message' => 'GLPI aceptó el POST Item_Ticket, pero el GET posterior no encontró la relación exacta con Printer #' . $glpiPrinterId . '.'];
+    }
+
+    return ['success' => true, 'verified_by_readback' => true, 'message' => 'El ticket quedó relacionado y verificado mediante GET con la impresora GLPI #' . $glpiPrinterId . '.'];
 }
 
 /**
