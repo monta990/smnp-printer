@@ -6651,8 +6651,8 @@ function app_glpi_process_consumable_alerts(
                         if ($link['success']) {
                             $ticketLinked = true;
                             if (!empty($link['created'])) {
-                            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
-                        }
+                                $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
+                            }
                         } else {
                             $lastError = $link['message'];
                             $failures++;
