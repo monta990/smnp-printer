@@ -1,4 +1,24 @@
-# HANDOFF — SMNP Printer 1.1.55
+# HANDOFF — SMNP Printer 1.1.59
+
+## Current handoff — 1.1.59
+
+- Application version: 1.1.59. SQLite schema target: 12; migration 012 adds local physical-printer identity-cycle state.
+- When a verified printer serial/MAC identity changes, the detection day is kept as the previous physical printer's final GLPI daily history point. The current counter and PrinterLog are not overwritten on that day.
+- Starting on the next GLPI calendar day, a one-time authorized reset writes the new device's published cumulative counters, including lower total/B/W/color/scan/print/copy values. The reset is committed only after the current counter and daily PrinterLog are read back and verified. Monotonic protection resumes afterward.
+- Successful prior glpi_sync_runs are used to bootstrap identity state during upgrade, including a new serial already seen by the previous build on the day of replacement.
+- Canon imageCLASS X MF1538C II Waste Toner is model-specifically interpreted as percentage of free space remaining. Alerts fire at 15% remaining, like toner; generic class-4 receptacles retain their fill-percentage behavior.
+- The official Canon MF1538C II user guide describes the displayed quantity as free space remaining in the waste-toner container. Existing erroneous GLPI tickets are not automatically deleted or closed.
+- GLPI integration remains native REST API V1 only. No GLPI plugin is bundled or required.
+- Regression coverage was added for identity-cycle day boundaries, authorized lower PrinterLog writes and the Canon waste-toner direction/threshold. GitHub Actions must complete on the pull request before deployment.
+
+## Deployment notes for 1.1.59
+
+1. Back up the full existing storage directory, especially printers.sqlite and .application-key.
+2. Deploy over the existing application directory without replacing the storage directory.
+3. Open the application once so migration 012 is applied automatically.
+4. Verify one replacement scenario: the detection-day row stays unchanged; the following GLPI day creates the new lower counter point and updates last_pages_counter.
+5. For Canon MF1538C II, verify the waste-toner free-space reading. At 100% no alert is created; at 15% remaining an alert is created. Close the already-created false ticket manually if it is still open.
+
 
 ## Release
 

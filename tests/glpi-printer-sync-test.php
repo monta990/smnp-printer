@@ -1358,6 +1358,48 @@ try {
     $resetResult = app_glpi_sync_printer_log($resetTransport, 'https://glpi.example.test/api.php/v1', 55, ['Session-Token: session-test'], '2026-12-03', ['total_pages' => 120], 2000);
     sync_check(($resetResult['status'] ?? null) === 'counter_reset_detected' && count($resetRows) === 1, 'A lower cumulative total must be flagged as a reset and must not create a downward historical point.');
     sync_check(count(array_filter($resetCalls, static fn (array $call): bool => in_array($call['method'], ['POST', 'PUT'], true))) === 0, 'A detected counter reset must not send a made-up delta or overwrite the last accumulated reading.');
+
+    $replacementRows = [['id' => 1200, 'itemtype' => 'Printer', 'items_id' => 55, 'date' => '2026-12-02', 'total_pages' => 2000, 'bw_pages' => 1800, 'color_pages' => 200]];
+    $replacementCalls = [];
+    $replacementTransport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$replacementRows, &$replacementCalls): array {
+        $replacementCalls[] = compact('url', 'method', 'headers', 'body');
+        if (str_contains($url, '/Printer/55/PrinterLog/')) {
+            $json = ['totalcount' => count($replacementRows), 'data' => array_values($replacementRows)];
+            return ['status' => 200, 'body' => json_encode($json), 'json' => $json];
+        }
+        if ($method === 'POST' && str_ends_with($url, '/PrinterLog/')) {
+            $input = json_decode((string) $body, true)['input'] ?? [];
+            $input['id'] = 1201;
+            $replacementRows[] = $input;
+            return ['status' => 201, 'body' => json_encode(['id' => 1201]), 'json' => ['id' => 1201]];
+        }
+        if ($method === 'PUT' && preg_match('~/PrinterLog/(\\d+)$~', $url, $matches) === 1) {
+            $input = json_decode((string) $body, true)['input'] ?? [];
+            foreach ($replacementRows as &$row) {
+                if ((int) ($row['id'] ?? 0) === (int) $matches[1]) {
+                    $row = array_merge($row, $input);
+                }
+            }
+            unset($row);
+            return ['status' => 200, 'body' => '[{"id":true,"message":""}]', 'json' => [['id' => true, 'message' => '']]];
+        }
+        return ['status' => 404, 'body' => '{"message":"unexpected replacement PrinterLog request"}', 'json' => ['message' => 'unexpected replacement PrinterLog request']];
+    };
+    $replacementLog = app_glpi_sync_printer_log(
+        $replacementTransport,
+        'https://glpi.example.test/api.php/v1',
+        55,
+        ['Session-Token: session-test'],
+        '2026-12-03',
+        ['total_pages' => 12, 'bw_pages' => 10, 'color_pages' => 2, 'scanned' => 10, 'prints' => 2, 'copies' => 10],
+        2000,
+        [],
+        true
+    );
+    sync_check(($replacementLog['status'] ?? null) === 'created_verified' && ($replacementLog['counter_reset_authorized'] ?? false) === true, 'A confirmed next-day printer replacement must authorize a lower first PrinterLog point.');
+    sync_check(($replacementRows[1]['total_pages'] ?? null) === 12 && ($replacementRows[1]['bw_pages'] ?? null) === 10 && ($replacementRows[1]['color_pages'] ?? null) === 2, 'A replacement cycle must write all lower counters, including B/W and color, without making deltas.');
+    sync_check(($replacementRows[0]['total_pages'] ?? null) === 2000 && ($replacementRows[0]['bw_pages'] ?? null) === 1800, 'The prior calendar-day PrinterLog row must remain unchanged when a new device starts its counter cycle.');
+    sync_check(count(array_filter($replacementCalls, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/PrinterLog/'))) === 1, 'The new printer must create one separate daily PrinterLog point, not overwrite the prior day.');
     sync_check(in_array(['input' => ['printers_id' => 55, 'property' => 'tonercyan', 'value' => '0']], $createdProperties, true), 'The cyan toner POST must use the native GLPI field and preserve 0%.');
     sync_check(in_array(['input' => ['printers_id' => 55, 'property' => 'fuserkit', 'value' => '55']], $createdProperties, true), 'The fuser POST must use GLPI native fuserkit.');
     sync_check(count($result['consumables']) === 3, 'The synchronization result must expose all processed consumables with generic terminology.');
