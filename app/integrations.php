@@ -6410,7 +6410,7 @@ function app_glpi_attach_consumable_ticket(
         return ['success' => false, 'message' => $before['message']];
     }
     if ($before['exists']) {
-        return ['success' => true, 'verified_by_readback' => true, 'message' => $before['message']];
+        return ['success' => true, 'exists' => true, 'created' => false, 'verified_by_readback' => true, 'message' => $before['message']];
     }
 
     $payload = json_encode([
@@ -6433,7 +6433,7 @@ function app_glpi_attach_consumable_ticket(
         return ['success' => false, 'message' => 'GLPI aceptó el POST Item_Ticket, pero el GET posterior no encontró la relación exacta con Printer #' . $glpiPrinterId . '.'];
     }
 
-    return ['success' => true, 'verified_by_readback' => true, 'message' => 'El ticket quedó relacionado y verificado mediante GET con la impresora GLPI #' . $glpiPrinterId . '.'];
+    return ['success' => true, 'exists' => true, 'created' => true, 'verified_by_readback' => true, 'message' => 'El ticket quedó relacionado y verificado mediante GET con la impresora GLPI #' . $glpiPrinterId . '.'];
 }
 
 /**
@@ -6596,7 +6596,9 @@ function app_glpi_process_consumable_alerts(
                     if ($link['success']) {
                         $ticketLinked = true;
                         $lastError = '';
-                        $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => false];
+                        if (!empty($link['created'])) {
+                            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
+                        }
                     } else {
                         $lastError = $link['message'];
                         $failures++;
@@ -6648,7 +6650,9 @@ function app_glpi_process_consumable_alerts(
                         $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
                         if ($link['success']) {
                             $ticketLinked = true;
-                            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => false];
+                            if (!empty($link['created'])) {
+                            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
+                        }
                         } else {
                             $lastError = $link['message'];
                             $failures++;
@@ -6797,8 +6801,8 @@ function app_glpi_process_consumable_alerts(
             $linkMessage = $exception->getMessage();
             $failures++;
         }
-        if ($ticketLinked) {
-            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => false];
+        if ($ticketLinked && !empty($link['created'])) {
+            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
         }
         app_glpi_store_consumable_alert_state(
             $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
