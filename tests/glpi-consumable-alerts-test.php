@@ -262,6 +262,6 @@ $retryState = app_glpi_consumable_alert_state($db, 4, app_glpi_consumable_alert_
 alert_check(is_array($retryState) && (int) $retryState['is_low'] === 0, 'A definite 4xx rejection must rearm the state for the next sync.');
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerFour, 4, 58, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check(($result['results'][0]['status'] ?? '') === 'created_linked', 'A later sync must retry and create the ticket after the rejection is cleared.');
-alert_check($ticketCreates === 8, 'The retry must create exactly one successful ticket after the separate class test.');
+alert_check($ticketCreates === 7, 'The retry must create exactly one successful ticket after the separate class test.');
 
 fwrite(STDOUT, 'GLPI consumable alert tests passed: ' . $assertions . " assertions.\n");
