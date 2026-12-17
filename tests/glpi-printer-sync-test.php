@@ -903,6 +903,38 @@ try {
     sync_check($v1DeniedSessionCount === 1 && count(array_filter($v1DeniedCalls, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/PrinterLog/'))) === 0, 'V1 must not retry a permanent 403 or write PrinterLog without an authoritative GLPI date.');
     sync_check(count(array_filter($v1DeniedCalls, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Printer/\\d+$~', $call['url']) === 1)) === 0, 'V1 must not update Printer.last_pages_counter when getFullSession cannot provide an authoritative GLPI date.');
 
+    // A counter-only replacement is a protected no-op during the detection
+    // day. It must still report success with a warning (not a failed sync).
+    $deferredCounterDb = new PDO('sqlite::memory:');
+    $deferredCounterDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $deferredCounterDb->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+    $deferredCounterDb->exec("INSERT INTO printers (id, name) VALUES (1, 'Counter only')");
+    $deferredCounterDb->exec(<<<'SQL'
+        CREATE TABLE glpi_sync_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            printer_id INTEGER NULL,
+            success INTEGER NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    SQL);
+    (require dirname(__DIR__) . '/database/migrations/010_glpi_consumable_alerts.php')['up']($deferredCounterDb);
+    (require dirname(__DIR__) . '/database/migrations/012_glpi_printer_identity_cycles.php')['up']($deferredCounterDb);
+    (require dirname(__DIR__) . '/database/migrations/013_glpi_printer_identity_asset_binding.php')['up']($deferredCounterDb);
+    app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'OLD-COUNTER-SERIAL', '2026-12-03', 55, 'OLD-COUNTER-SERIAL');
+    app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'NEW-COUNTER-SERIAL', '2026-12-03', 55, 'NEW-COUNTER-SERIAL');
+    $deferredConfig = sync_config();
+    $deferredConfig['local_printer'] = ['id' => 1, 'name' => 'Counter only', 'ip_address' => '10.10.1.50'];
+    $deferredSnmp = sync_snmp_result('NEW-COUNTER-SERIAL', 10, []);
+    $deferredSnmp['device']['page_counters'] = ['total_pages' => 10];
+    $deferredCalls = [];
+    $deferredTransport = sync_transport($deferredCalls, ['glpi_counter' => 320, 'glpi_currenttime' => '2026-12-03 10:00:00']);
+    $deferredResult = app_sync_glpi_printer($deferredConfig, $deferredSnmp, $deferredTransport, $deferredCounterDb);
+    sync_check(($deferredResult['success'] ?? false) === true && ($deferredResult['counter']['status'] ?? '') === 'replacement_deferred', 'A counter-only printer replacement deferred to the next GLPI day must be a successful protected no-op.');
+    sync_check(count(array_filter($deferredCalls, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Printer/55'))) === 0, 'A deferred counter-only replacement must not overwrite the previous asset counter on its detection day.');
+    $deferredNextDay = app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'NEW-COUNTER-SERIAL', '2026-12-04', 55, 'NEW-COUNTER-SERIAL');
+    sync_check(($deferredNextDay['action'] ?? '') === 'reset', 'The verified replacement reset should become eligible on the next GLPI calendar day.');
+
     // Lexmark private-MIB counters must flow through the same V1 sync path.
     // Printer-MIB remains the total/current counter source; the private MIB
     // contributes the documented monochrome and color page counters to PrinterLog.
