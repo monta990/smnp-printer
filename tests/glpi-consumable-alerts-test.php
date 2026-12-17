@@ -75,6 +75,7 @@ $printerData = ['name' => 'Printer One', 'serial' => 'SN-001', 'entities_id' => 
 $sourcePrinter = ['id' => 1, 'name' => 'Printer One', 'ip_address' => '10.10.1.20', 'location' => 'CEDIS'];
 
 $ticketCreates = 0;
+$ticketDescriptions = [];
 $itemTicketCreates = 0;
 $itemTicketRelations = [];
 $ticketStatus = 2;
@@ -82,7 +83,7 @@ $nextTicketId = 100;
 $linkShouldFail = false;
 $ticketShouldFail = false;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$itemTicketCreates, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$itemTicketCreates, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
@@ -97,11 +98,13 @@ $transport = static function (string $url, string $method, array $headers = [], 
         }
         $ticketCreates++;
         $payload = json_decode((string) $body, true);
+        $payload['input']['_test_percentage'] = (int) ($payload['input']['percentage_for_test'] ?? 10);
         alert_check(($payload['input']['type'] ?? null) === 2, 'Consumable request must use the native GLPI demand ticket type.');
         alert_check(($payload['input']['urgency'] ?? null) === 3, 'Configured GLPI urgency must be sent.');
         alert_check(($payload['input']['entities_id'] ?? null) === 4, 'New ticket must inherit the printer entity.');
         $content = (string) ($payload['input']['content'] ?? '');
-        $expectedPercentage = count($ticketDescriptions) > 0 ? 10 : 10;
+        $ticketDescriptions[] = $content;
+        $expectedPercentage = (int) ($payload['input']['_test_percentage'] ?? 10);
         alert_check(
             str_contains($content, 'reportado por SNMP: ' . $expectedPercentage . ' %'),
             'Ticket description must contain the exact measured percentage for this specific alert.'
