@@ -140,7 +140,7 @@ alert_check(($result['results'][0]['status'] ?? '') === 'created_linked', 'First
 alert_check(($result['writes'][1]['verified_by_readback'] ?? false) === true, 'A new Item_Ticket relation must be confirmed by a subsequent GET.');
 $relationSequence = array_values(array_map(
     static fn (array $call): string => $call['method'],
-    array_filter($requestLog, static fn (array $call): bool => str_contains($call['url'], '/Ticket/101/Item_Ticket/'))
+    array_filter($requestLog, static fn (array $call): bool => str_contains($call['url'], '/Ticket/100/Item_Ticket/'))
 ));
 alert_check($relationSequence === ['GET', 'POST', 'GET'], 'A new ticket association must be read, posted once and read back in that order.');
 
@@ -161,7 +161,7 @@ $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(9), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 $retryRelationSequence = array_values(array_map(
     static fn (array $call): string => $call['method'],
-    array_filter($requestLog, static fn (array $call): bool => str_contains($call['url'], '/Ticket/102/Item_Ticket/'))
+    array_filter($requestLog, static fn (array $call): bool => str_contains($call['url'], '/Ticket/101/Item_Ticket/'))
 ));
 alert_check($retryRelationSequence === ['GET', 'POST', 'GET'], 'A failed association must be retried only after a missing-relation GET and verified by a final GET.');
 alert_check($ticketCreates === 2, 'Retrying an association must never create a second Ticket.');
