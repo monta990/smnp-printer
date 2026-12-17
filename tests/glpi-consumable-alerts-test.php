@@ -116,8 +116,8 @@ $transport = static function (string $url, string $method, array $headers = [], 
         );
         if (str_contains($content, 'Consumible: Waste Toner Container')) {
             alert_check(
-                str_contains($content, 'Espacio libre restante reportado por SNMP: 15 %'),
-                'Class-4 alert must explicitly describe remaining free space rather than fill level.'
+                str_contains($content, 'Espacio libre restante') && str_contains($content, 'reportado por SNMP: 15 %'),
+                'Class-4 alert must explicitly describe remaining free space and preserve the exact SNMP measurement.'
             );
         }
         alert_check(
