@@ -368,7 +368,7 @@ $db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE p
 $beforeLegacyTicket = $ticketCreates;
 $legacyResult = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $beforeLegacyTicket, 'An unbound legacy ambiguous creation marker must not create a duplicate GLPI ticket.');
-alert_check(($legacyResult['results'][0]['status'] ?? '') === 'creation_not_verified', 'An unbound ambiguous legacy episode must remain visible and blocked pending verification.');
+alert_check(($legacyResult['results'][0]['status'] ?? '') === 'creation_not_verified', 'An unbound ambiguous legacy episode must remain visible and blocked pending verification; result=' . json_encode($legacyResult['results'] ?? null) . ', state=' . json_encode(app_glpi_consumable_alert_state($db, 1, $legacyKey)));
 $legacyAdopted = app_glpi_consumable_alert_state($db, 1, $legacyKey);
 alert_check(is_array($legacyAdopted) && (int) ($legacyAdopted['glpi_printer_id'] ?? 0) === 55, 'The legacy alert episode should be bound to the current GLPI asset without losing its creation marker.');
 
