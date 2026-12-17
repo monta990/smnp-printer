@@ -117,7 +117,7 @@ $transport = static function (string $url, string $method, array $headers = [], 
         if (str_contains($content, 'Consumible: Waste Toner Container')) {
             alert_check(
                 str_contains($content, 'Espacio libre restante') && str_contains($content, 'reportado por SNMP: 15 %'),
-                'Class-4 alert must explicitly describe remaining free space and preserve the exact SNMP measurement.'
+                'Class-4 ticket must contain the remaining-space label and its exact measured SNMP percentage.'
             );
         }
         alert_check(
@@ -251,7 +251,7 @@ $class4Result = array_values(array_filter(
     $result['results'],
     static fn (array $item): bool => ($item['consumable'] ?? '') === 'Waste Toner Container'
 ))[0] ?? [];
-alert_check(($class4Result['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 alert must explicitly describe remaining free space rather than fill level.');
+alert_check(($class4Result['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 result must use remaining-space label.');
 alert_check((int) ($class4Result['threshold'] ?? 0) === 15, 'Class-4 receptacle threshold must use the configured 15% remaining value.');
 
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(100), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
