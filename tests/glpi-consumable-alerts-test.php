@@ -134,7 +134,9 @@ $transport = static function (string $url, string $method, array $headers = [], 
         return ['status' => 201, 'body' => json_encode(['id' => $itemTicketCreates]), 'json' => ['id' => $itemTicketCreates]];
     }
     if ($method === 'GET' && preg_match('~/Ticket/(\d+)$~', $url)) {
-        return ['status' => 200, 'body' => json_encode(['id' => 100, 'status' => $ticketStatus]), 'json' => ['id' => 100, 'status' => $ticketStatus]];
+        preg_match('~/Ticket/(\\d+)$~', $url, $ticketMatch);
+        $requestedTicketId = (int) ($ticketMatch[1] ?? 0);
+        return ['status' => 200, 'body' => json_encode(['id' => $requestedTicketId, 'status' => $ticketStatus]), 'json' => ['id' => $requestedTicketId, 'status' => $ticketStatus]];
     }
     throw new RuntimeException('Unexpected GLPI request in test: ' . $method . ' ' . $url);
 };
