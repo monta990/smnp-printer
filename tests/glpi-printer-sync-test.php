@@ -921,6 +921,16 @@ try {
     (require dirname(__DIR__) . '/database/migrations/010_glpi_consumable_alerts.php')['up']($deferredCounterDb);
     (require dirname(__DIR__) . '/database/migrations/012_glpi_printer_identity_cycles.php')['up']($deferredCounterDb);
     (require dirname(__DIR__) . '/database/migrations/013_glpi_printer_identity_asset_binding.php')['up']($deferredCounterDb);
+    $deferredCounterDb->prepare('INSERT INTO glpi_sync_runs (printer_id, success, result_json, created_at) VALUES (1, 1, :json, :created)')->execute([
+        ':json' => json_encode([
+            'identity_type' => 'serial',
+            'identity_value' => 'OLD-COUNTER-SERIAL',
+            'serial' => 'OLD-COUNTER-SERIAL',
+            'glpi_printer_id' => 55,
+            'printer_log' => ['date' => '2026-12-03', 'status' => 'created_verified'],
+        ], JSON_THROW_ON_ERROR),
+        ':created' => '2026-12-03 09:00:00',
+    ]);
     app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'OLD-COUNTER-SERIAL', '2026-12-03', 55, 'OLD-COUNTER-SERIAL');
     app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'NEW-COUNTER-SERIAL', '2026-12-03', 55, 'NEW-COUNTER-SERIAL');
     $deferredConfig = sync_config();
