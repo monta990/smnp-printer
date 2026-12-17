@@ -7355,10 +7355,14 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
         }
         if (($identityCycle['action'] ?? '') === 'reset' && $database instanceof PDO && $localPrinterId > 0) {
             try {
+                $pendingIdentity = is_array($identityCycle['pending_identity'] ?? null) ? $identityCycle['pending_identity'] : [];
+                $cycleIdentityType = (string) ($pendingIdentity['type'] ?? $identityType);
+                $cycleIdentityValue = (string) ($pendingIdentity['value'] ?? $identityValue);
                 $reconciled = app_glpi_reconcile_printer_identity_reset(
-                    $database, $request, $base, $headers, $localPrinterId, $printerId, $identityType, $identityValue,
+                    $database, $request, $base, $headers, $localPrinterId, $printerId, $cycleIdentityType, $cycleIdentityValue,
                     (string) $glpiDate, $serial, $identityMac, $counter['value'] !== null ? (int) $counter['value'] : null,
-                    $printerLogMetrics, is_array($device['page_counter_mapping_metadata'] ?? null) ? $device['page_counter_mapping_metadata'] : [], $printerData
+                    $printerLogMetrics, is_array($device['page_counter_mapping_metadata'] ?? null) ? $device['page_counter_mapping_metadata'] : [], $printerData,
+                    $identityType, $identityValue
                 );
                 if (empty($reconciled['success'])) {
                     $reason = (string) ($reconciled['message'] ?? 'No se pudo reconciliar el reinicio.');
@@ -7366,6 +7370,10 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                         array_merge($checks, [app_diag_check('Ciclo de identidad de impresora', 'error', $reason)]));
                 }
                 $identityCycle['committed'] = true;
+                if (is_array($reconciled['printer_data'] ?? null)) $printerData = $reconciled['printer_data'];
+                foreach (($reconciled['writes'] ?? []) as $resetWrite) $writes[] = $resetWrite;
+                $printerLogResult = is_array($reconciled['printer_log_result'] ?? null) ? $reconciled['printer_log_result'] : $printerLogResult;
+                $identityCycle['reset_log_handled'] = true;
                 $checks[] = app_diag_check('Ciclo de contadores de la nueva impresora', 'ok', (string) ($reconciled['message'] ?? 'El reinicio quedó verificado.'));
             } catch (Throwable $identityException) {
                 return $fail('No se pudo completar el reinicio de la nueva impresora',
@@ -7507,6 +7515,17 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                 'message' => 'Se conserva íntegro el PrinterLog del día de detección para cerrar el ciclo con los contadores de la impresora anterior. Los contadores nuevos comenzarán en la siguiente fecha GLPI.',
             ];
             $checks[] = app_diag_check('Histórico de contadores GLPI', 'warning', $printerLogResult['message']);
+        } elseif (!empty($identityCycle['reset_log_handled'])) {
+            $resetLogStatus = (string) ($printerLogResult['status'] ?? 'unknown');
+            if (in_array($resetLogStatus, ['created_verified', 'updated_verified'], true)
+                || str_starts_with($resetLogStatus, 'created_verified_with_reset_fields')
+                || str_starts_with($resetLogStatus, 'updated_verified_with_reset_fields')) {
+                $updatedCount++;
+                $checks[] = app_diag_check('Histórico de contadores GLPI', 'ok',
+                    'PrinterLog del primer muestreo elegible verificado para ' . (string) ($printerLogResult['date'] ?? $glpiDate) . '.');
+            } else {
+                $checks[] = app_diag_check('Histórico de contadores GLPI', 'warning', (string) ($printerLogResult['message'] ?? 'PrinterLog ya verificado.'));
+            }
         } elseif ($printerLogMetrics !== [] && $glpiDate !== null) {
             $knownCurrentCounter = filter_var($printerData['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
             $knownCurrentCounter = $knownCurrentCounter !== false && $knownCurrentCounter !== null && $knownCurrentCounter >= 0
