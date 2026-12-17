@@ -240,7 +240,7 @@ alert_check($ticketCreates === 3, 'A class-4 receptacle with 84% free space must
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(15), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 4, 'A class-4 receptacle at 15% free space must trigger one ticket.');
 alert_check(($result['results'][0]['direction'] ?? '') === 'remaining', 'Class-4 alert direction must be remaining, not filled.');
-alert_check(($result['results'][0]['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 alert text must say free space remaining.');
+alert_check(($result['results'][0]['percentage_label'] ?? '') === 'Espacio libre restante' && ($result['results'][0]['direction'] ?? '') === 'remaining', 'Class-4 alert must explicitly describe remaining free space rather than fill level.');
 alert_check((int) ($result['results'][0]['threshold'] ?? 0) === 15, 'Class-4 receptacle threshold must use the configured 15% remaining value.');
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(100), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'A 100%-free class-4 receptacle reading must rearm the alert.');
