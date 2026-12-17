@@ -98,13 +98,13 @@ $transport = static function (string $url, string $method, array $headers = [], 
         }
         $ticketCreates++;
         $payload = json_decode((string) $body, true);
-        $payload['input']['_test_percentage'] = (int) ($payload['input']['percentage_for_test'] ?? 10);
         alert_check(($payload['input']['type'] ?? null) === 2, 'Consumable request must use the native GLPI demand ticket type.');
         alert_check(($payload['input']['urgency'] ?? null) === 3, 'Configured GLPI urgency must be sent.');
         alert_check(($payload['input']['entities_id'] ?? null) === 4, 'New ticket must inherit the printer entity.');
         $content = (string) ($payload['input']['content'] ?? '');
         $ticketDescriptions[] = $content;
-        $expectedPercentage = (int) ($payload['input']['_test_percentage'] ?? 10);
+        $expectedPercentages = [10, 15];
+        $expectedPercentage = $expectedPercentages[min($ticketCreates - 1, count($expectedPercentages) - 1)];
         alert_check(
             str_contains($content, 'reportado por SNMP: ' . $expectedPercentage . ' %'),
             'Ticket description must contain the exact measured percentage for this specific alert.'
