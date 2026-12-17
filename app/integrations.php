@@ -6730,13 +6730,13 @@ function app_glpi_process_consumable_alerts(
         $colorant = trim((string) ($supply['colorant'] ?? ''));
         $name = $description !== '' ? $description : ($colorant !== '' ? 'Consumible ' . $colorant : 'Consumible ' . (string) ($supply['index'] ?? 'sin índice'));
         $existing = app_glpi_consumable_alert_state($db, $localPrinterId, $key);
-        $unboundPreviousTicket = false;
+        $legacyUnbound = false;
+        $knownAssetMismatch = false;
         if (is_array($existing)) {
-            $storedAsset = filter_var($existing['glpi_printer_id'] ?? null, FILTER_VALIDATE_INT);
-            if ($storedAsset === false || $storedAsset === null || (int) $storedAsset !== $glpiPrinterId) {
-                $unboundPreviousTicket = (int) ($existing['glpi_ticket_id'] ?? 0) > 0;
-                $existing = null;
-            }
+            $storedAsset = filter_var($existing['glpi_printer_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $legacyUnbound = $storedAsset === false || $storedAsset === null;
+            $knownAssetMismatch = !$legacyUnbound && (int) $storedAsset !== $glpiPrinterId;
+            if ($knownAssetMismatch) $existing = null;
         }
         $wasLow = is_array($existing) && (int) ($existing['is_low'] ?? 0) === 1;
         $ticketId = is_array($existing) && (int) ($existing['glpi_ticket_id'] ?? 0) > 0 ? (int) $existing['glpi_ticket_id'] : null;
@@ -6745,6 +6745,62 @@ function app_glpi_process_consumable_alerts(
         $recoveredAt = is_array($existing) ? (($existing['recovered_at'] ?? null) !== null ? (string) $existing['recovered_at'] : null) : null;
         $lastError = '';
         $status = (string) ($existing['status'] ?? 'normal');
+
+        // Migration 013 leaves older rows unbound. Adopt them only after the
+        // prior ticket itself and its exact Printer relation are verified.
+        if ($legacyUnbound && is_array($existing) && (int) ($existing['is_low'] ?? 0) === 1) {
+            if ($ticketId !== null) {
+                try {
+                    $ticketRead = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
+                    $ticketHttp = (int) ($ticketRead['status'] ?? 0);
+                    if ($ticketHttp >= 200 && $ticketHttp < 300) {
+                        $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                        if ($link['success']) {
+                            $ticketLinked = true;
+                            $existing['glpi_printer_id'] = $glpiPrinterId;
+                            $status = 'legacy_episode_adopted';
+                            if (!empty($link['created'])) $writes[] = [
+                                'method' => 'POST', 'resource' => 'Item_Ticket',
+                                'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
+                                'verified_by_readback' => true,
+                            ];
+                        } else {
+                            // A relation to another asset or an inconclusive read
+                            // must not trigger a second Ticket POST or cross-link.
+                            $lastError = $link['message'];
+                            $existing['status'] = 'legacy_episode_unresolved';
+                            $existing['last_error'] = $lastError;
+                        }
+                    } elseif ($ticketHttp === 404) {
+                        $ticketId = null;
+                        $ticketLinked = false;
+                        $existing['glpi_ticket_id'] = null;
+                        $existing['glpi_ticket_linked'] = 0;
+                        $existing['status'] = 'legacy_ticket_missing';
+                    } else {
+                        $lastError = 'No se pudo verificar el ticket heredado #' . $ticketId . ': ' . app_glpi_safe_message($ticketRead);
+                        $existing['status'] = 'legacy_episode_unresolved';
+                        $existing['last_error'] = $lastError;
+                    }
+                } catch (Throwable $exception) {
+                    $lastError = 'No se pudo verificar el ticket heredado #' . $ticketId . ': ' . $exception->getMessage();
+                    $existing['status'] = 'legacy_episode_unresolved';
+                    $existing['last_error'] = $lastError;
+                }
+            } elseif (in_array($status, ['creating', 'creation_uncertain', 'creation_id_missing', 'creation_not_verified', 'legacy_episode_unresolved'], true)) {
+                // Preserve ambiguous creation markers; a new POST could create a duplicate.
+                $existing['status'] = $status;
+                $existing['last_error'] = (string) ($existing['last_error'] ?? 'El estado heredado no tiene un ID de ticket verificable; no se repetirá el POST.');
+            } else {
+                $existing['status'] = 'legacy_episode_unresolved';
+                $existing['last_error'] = 'El episodio heredado no tiene un ticket verificable; se conserva sin crear un ticket duplicado.';
+            }
+        }
+        if ($knownAssetMismatch) {
+            // A confirmed different asset starts a separate alert episode and
+            // must not inherit the previous asset's ticket.
+            $legacyUnbound = false;
+        }
 
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
