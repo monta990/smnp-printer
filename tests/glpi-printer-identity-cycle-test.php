@@ -119,6 +119,14 @@ $fallback = app_glpi_prepare_printer_identity_cycle($fallbackDb, 11, 'uuid_mac',
 $assert(($fallback['action'] ?? '') === 'normal', 'A verified MAC fallback with the same corroborating MAC must not be treated as a physical replacement.');
 $fallbackState = app_glpi_printer_identity_state($fallbackDb, 11);
 $assert(($fallbackState['active_identity_type'] ?? '') === 'serial' && ($fallbackState['active_identity_value'] ?? '') === 'SERIAL-11', 'Serial-to-MAC fallback must preserve the active canonical identity and its asset binding.');
+$assert(!app_glpi_printer_identity_equivalent(
+    ['identity' => ['type' => 'serial', 'value' => 'SERIAL-A'], 'serial' => 'SERIAL-A', 'mac' => '00:11:22:33:44:55'],
+    ['identity' => ['type' => 'serial', 'value' => 'SERIAL-B'], 'serial' => 'SERIAL-B', 'mac' => '00:11:22:33:44:55']
+), 'A shared MAC must never override two different verified serial numbers.');
+$assert(app_glpi_printer_identity_equivalent(
+    ['identity' => ['type' => 'serial', 'value' => 'SERIAL-A'], 'serial' => 'SERIAL-A', 'mac' => '00:11:22:33:44:55'],
+    ['identity' => ['type' => 'uuid_mac', 'value' => '00:11:22:33:44:55'], 'serial' => '', 'mac' => '00:11:22:33:44:55']
+), 'A matching verified MAC may bridge a missing serial, but not conflicting serials.');
 
 // A different MAC without corroborating serial evidence remains a replacement.
 $replacement = app_glpi_prepare_printer_identity_cycle($fallbackDb, 11, 'uuid_mac', '00:11:22:33:44:66', '2026-12-16', 55, '', '00:11:22:33:44:66');
