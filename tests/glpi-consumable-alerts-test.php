@@ -345,7 +345,7 @@ $assetBindingMigration['up']($threshold100Db);
 $expectedTicketPercentage = 100;
 $before100 = $ticketCreates;
 $result100 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket.');
+alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket; before=' . $before100 . ', after=' . $ticketCreates . ', result=' . json_encode($result100['results'] ?? null) . ', failures=' . (int) ($result100['failures'] ?? -1) . ', message=' . (string) ($result100['message'] ?? ''));
 alert_check(($result100['results'][0]['status'] ?? '') === 'created_linked', 'A 100% trigger must not be swallowed by the recovery condition.');
 
 // Legacy migration rows have no glpi_printer_id. Keep an ambiguous creation
