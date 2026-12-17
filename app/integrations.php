@@ -5279,8 +5279,11 @@ function app_glpi_mark_printer_identity_reset(PDO $db, int $printerId, int $asse
 function app_glpi_reconcile_printer_identity_reset(
     PDO $db, callable $request, string $base, array $headers, int $localPrinterId, int $glpiPrinterId,
     string $identityType, string $identityValue, string $glpiDate, ?string $serial, ?string $mac,
-    ?int $counterValue, array $printerLogMetrics, array $counterMappingMetadata, array $printerData
+    ?int $counterValue, array $printerLogMetrics, array $counterMappingMetadata, array $printerData,
+    ?string $verifiedIdentityType = null, ?string $verifiedIdentityValue = null
 ): array {
+    $verifiedIdentityType ??= $identityType;
+    $verifiedIdentityValue ??= $identityValue;
     $state = app_glpi_printer_identity_state($db, $localPrinterId);
     if (!is_array($state) || (int) ($state['glpi_printer_id'] ?? 0) !== $glpiPrinterId
         || (string) ($state['pending_identity_type'] ?? '') !== $identityType
@@ -5290,10 +5293,16 @@ function app_glpi_reconcile_printer_identity_reset(
     $encoded = trim((string) ($state['reset_snapshot_json'] ?? ''));
     if ($encoded === '') {
         if ($counterValue === null || $counterValue < 0) return ['success' => false, 'message' => 'No hay contador SNMP válido para completar el reinicio.'];
+        $effectiveDate = trim((string) ($state['reset_effective_date'] ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $effectiveDate) !== 1
+            || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $glpiDate) !== 1) {
+            return ['success' => false, 'message' => 'No hay una fecha efectiva y una fecha GLPI de muestreo válidas para guardar el reinicio.'];
+        }
         $snapshot = [
             'glpi_printer_id' => $glpiPrinterId, 'identity_type' => $identityType, 'identity_value' => $identityValue,
+            'verified_identity_type' => $verifiedIdentityType, 'verified_identity_value' => $verifiedIdentityValue,
             'serial' => trim((string) $serial), 'mac' => app_normalize_mac_address($mac) ?? '',
-            'effective_date' => (string) ($state['reset_effective_date'] ?? $glpiDate),
+            'effective_date' => $effectiveDate, 'sample_date' => $glpiDate,
             'counter_value' => $counterValue, 'printer_log_metrics' => $printerLogMetrics,
             'counter_mapping_metadata' => $counterMappingMetadata,
         ];
@@ -5306,56 +5315,105 @@ function app_glpi_reconcile_printer_identity_reset(
             return ['success' => false, 'message' => 'El punto de recuperación no coincide con la impresora pendiente; se bloquearon nuevas escrituras.'];
         }
     }
-    $date = trim((string) ($snapshot['effective_date'] ?? ''));
+    $sampleDate = trim((string) ($snapshot['sample_date'] ?? ''));
+    $effectiveDate = trim((string) ($snapshot['effective_date'] ?? ''));
     $counter = filter_var($snapshot['counter_value'] ?? null, FILTER_VALIDATE_INT);
-    if (preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $date) !== 1 || $counter === false || $counter === null || $counter < 0) {
-        return ['success' => false, 'message' => 'El snapshot no contiene fecha y contador válidos.'];
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $sampleDate) !== 1
+        || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $effectiveDate) !== 1
+        || $counter === false || $counter === null || $counter < 0) {
+        return ['success' => false, 'message' => 'El snapshot no contiene fecha de muestreo, fecha efectiva y contador válidos.'];
     }
 
+    $resetWrites = [];
+    $verifiedPrinterData = $printerData;
     if ((int) ($state['reset_counter_verified'] ?? 0) !== 1) {
         $current = filter_var($printerData['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
         if ($current === false || $current === null || $current < 0) return ['success' => false, 'message' => 'GLPI no devolvió last_pages_counter verificable.'];
         if ((int) $current !== (int) $counter) {
+            app_glpi_mark_printer_identity_reset_attempt($db, $localPrinterId, $glpiPrinterId, 'counter', true);
             $put = $request($base . '/Printer/' . $glpiPrinterId, 'PUT', $headers,
                 json_encode(['input' => ['last_pages_counter' => (int) $counter]], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            if (!app_glpi_sync_response_ok($put)) return ['success' => false, 'message' => 'No se pudo actualizar last_pages_counter: ' . app_glpi_safe_message($put)];
+            if (!app_glpi_sync_response_ok($put)) {
+                $httpStatus = (int) ($put['status'] ?? 0);
+                if ($httpStatus >= 400 && $httpStatus < 500 && $httpStatus !== 408) {
+                    app_glpi_mark_printer_identity_reset_attempt($db, $localPrinterId, $glpiPrinterId, 'counter', false);
+                }
+                return ['success' => false, 'message' => 'No se pudo actualizar last_pages_counter: ' . app_glpi_safe_message($put)];
+            }
         }
         $verify = app_glpi_catalog_read_request($request, $base . '/Printer/' . $glpiPrinterId, $headers);
         $verified = app_glpi_sync_item_payload($verify['json'] ?? null);
         $actual = filter_var($verified['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
         if ((int) ($verify['status'] ?? 0) < 200 || (int) ($verify['status'] ?? 0) >= 300 || !is_array($verified)
-            || !app_glpi_identity_matches($verified, $identityType, $identityValue)
+            || !app_glpi_identity_matches($verified, $verifiedIdentityType, $verifiedIdentityValue)
             || $actual === false || $actual === null || (int) $actual !== (int) $counter) {
-            return ['success' => false, 'message' => 'El GET posterior no confirmó el contador del nuevo activo GLPI.'];
+            return ['success' => false, 'message' => 'El GET posterior no confirmó el contador y la identidad verificada del nuevo activo GLPI.'];
+        }
+        $verifiedPrinterData = $verified;
+        if ((int) $current !== (int) $counter) {
+            $resetWrites[] = [
+                'method' => 'PUT', 'resource' => 'Printer/' . $glpiPrinterId,
+                'fields' => ['last_pages_counter' => (int) $counter], 'verified_by_readback' => true,
+            ];
         }
         app_glpi_mark_printer_identity_reset($db, $localPrinterId, $glpiPrinterId, 'counter');
+    } else {
+        $verify = app_glpi_catalog_read_request($request, $base . '/Printer/' . $glpiPrinterId, $headers);
+        $verified = app_glpi_sync_item_payload($verify['json'] ?? null);
+        $actual = filter_var($verified['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
+        if ((int) ($verify['status'] ?? 0) < 200 || (int) ($verify['status'] ?? 0) >= 300 || !is_array($verified)
+            || !app_glpi_identity_matches($verified, $verifiedIdentityType, $verifiedIdentityValue)
+            || $actual === false || $actual === null) {
+            return ['success' => false, 'message' => 'No se pudo releer el contador GLPI ya verificado durante la recuperación.'];
+        }
+        $verifiedPrinterData = $verified;
     }
 
     $state = app_glpi_printer_identity_state($db, $localPrinterId) ?? $state;
+    $logResult = ['status' => 'no_metrics', 'date' => $sampleDate, 'glpi_printer_id' => $glpiPrinterId,
+        'fields' => [], 'writes' => [], 'message' => 'No había métricas PrinterLog para este muestreo.'];
     if ((int) ($state['reset_log_verified'] ?? 0) !== 1) {
         $metrics = is_array($snapshot['printer_log_metrics'] ?? null) ? $snapshot['printer_log_metrics'] : [];
         if ($metrics === []) {
             app_glpi_mark_printer_identity_reset($db, $localPrinterId, $glpiPrinterId, 'log');
         } else {
-            $log = app_glpi_sync_printer_log($request, $base, $glpiPrinterId, $headers, $date, $metrics, (int) $counter,
-                is_array($snapshot['counter_mapping_metadata'] ?? null) ? $snapshot['counter_mapping_metadata'] : [], true);
-            $status = (string) ($log['status'] ?? '');
+            app_glpi_mark_printer_identity_reset_attempt($db, $localPrinterId, $glpiPrinterId, 'log', true);
+            $logResult = app_glpi_sync_printer_log(
+                $request, $base, $glpiPrinterId, $headers, $sampleDate, $metrics, (int) $counter,
+                is_array($snapshot['counter_mapping_metadata'] ?? null) ? $snapshot['counter_mapping_metadata'] : [], true
+            );
+            $status = (string) ($logResult['status'] ?? '');
             if (!in_array($status, ['created_verified', 'updated_verified'], true)
                 && !str_starts_with($status, 'created_verified_with_reset_fields')
                 && !str_starts_with($status, 'updated_verified_with_reset_fields')) {
-                return ['success' => false, 'message' => 'El PrinterLog de ' . $date . ' no quedó verificado: ' . (string) ($log['message'] ?? $status)];
+                $httpStatus = (int) ($logResult['http_status'] ?? 0);
+                if ($httpStatus >= 400 && $httpStatus < 500 && $httpStatus !== 408) {
+                    app_glpi_mark_printer_identity_reset_attempt($db, $localPrinterId, $glpiPrinterId, 'log', false);
+                }
+                return ['success' => false, 'message' => 'El PrinterLog de ' . $sampleDate . ' no quedó verificado: ' . (string) ($logResult['message'] ?? $status),
+                    'printer_log_result' => $logResult, 'writes' => $resetWrites, 'printer_data' => $verifiedPrinterData];
             }
             app_glpi_mark_printer_identity_reset($db, $localPrinterId, $glpiPrinterId, 'log');
+            foreach (($logResult['writes'] ?? []) as $write) $resetWrites[] = $write;
         }
+    } else {
+        $logResult = ['status' => 'already_verified', 'date' => $sampleDate, 'glpi_printer_id' => $glpiPrinterId,
+            'fields' => is_array($snapshot['printer_log_metrics'] ?? null) ? $snapshot['printer_log_metrics'] : [],
+            'writes' => [], 'message' => 'El PrinterLog del primer muestreo elegible ya quedó verificado.'];
     }
+
     $state = app_glpi_printer_identity_state($db, $localPrinterId) ?? $state;
     if ((int) ($state['reset_counter_verified'] ?? 0) !== 1 || (int) ($state['reset_log_verified'] ?? 0) !== 1) {
         return ['success' => false, 'message' => 'El reinicio sigue pendiente hasta verificar el contador y el PrinterLog.'];
     }
     app_glpi_commit_printer_identity_cycle($db, $localPrinterId, $identityType, $identityValue, $glpiPrinterId);
-    return ['success' => true, 'effective_date' => $date, 'message' => 'El contador actual y el PrinterLog de ' . $date . ' se verificaron; el ciclo quedó confirmado.'];
+    return [
+        'success' => true, 'effective_date' => $effectiveDate, 'sample_date' => $sampleDate,
+        'printer_data' => $verifiedPrinterData, 'counter_value' => (int) ($verifiedPrinterData['last_pages_counter'] ?? $counter),
+        'printer_log_result' => $logResult, 'writes' => $resetWrites,
+        'message' => 'El contador actual y el PrinterLog del muestreo ' . $sampleDate . ' se verificaron; el ciclo quedó confirmado para la fecha efectiva ' . $effectiveDate . '.',
+    ];
 }
-
 function app_glpi_prepare_printer_identity_cycle(
     PDO $db, int $printerId, string $identityType, string $identityValue, string $glpiDate,
     ?int $glpiPrinterId = null, ?string $serial = null, ?string $mac = null
