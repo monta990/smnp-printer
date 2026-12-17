@@ -901,6 +901,7 @@ try {
     $v1DeniedResult = app_sync_glpi_printer(sync_config(), $v1RetrySnmp, $v1DeniedTransport);
     sync_check(($v1DeniedResult['success'] ?? true) === false && ($v1DeniedResult['printer_log']['status'] ?? '') === 'glpi_date_unavailable', 'A denied V1 getFullSession must fail the PrinterLog result instead of claiming that history was written.');
     sync_check($v1DeniedSessionCount === 1 && count(array_filter($v1DeniedCalls, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/PrinterLog/'))) === 0, 'V1 must not retry a permanent 403 or write PrinterLog without an authoritative GLPI date.');
+    sync_check(count(array_filter($v1DeniedCalls, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Printer/\\d+$~', $call['url']) === 1)) === 0, 'V1 must not update Printer.last_pages_counter when getFullSession cannot provide an authoritative GLPI date.');
 
     // Lexmark private-MIB counters must flow through the same V1 sync path.
     // Printer-MIB remains the total/current counter source; the private MIB
