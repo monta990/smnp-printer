@@ -40,8 +40,23 @@ $db = new PDO('sqlite::memory:', null, null, [
 $db->exec('PRAGMA foreign_keys = ON');
 $db->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
 $db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II')");
+$db->exec(<<<'SQL'
+    CREATE TABLE glpi_sync_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id INTEGER NULL,
+        success INTEGER NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+SQL);
 $migration = require dirname(__DIR__) . '/database/migrations/010_glpi_consumable_alerts.php';
 $migration['up']($db);
+$identityMigration = require dirname(__DIR__) . '/database/migrations/012_glpi_printer_identity_cycles.php';
+$identityMigration['up']($db);
+$assetBindingMigration = require dirname(__DIR__) . '/database/migrations/013_glpi_printer_identity_asset_binding.php';
+$assetBindingMigration['up']($db);
+$alertColumns = $db->query('PRAGMA table_info(glpi_consumable_alert_state)')->fetchAll();
+alert_check(in_array('glpi_printer_id', array_column($alertColumns, 'name'), true), 'The full migration chain must add the GLPI asset binding column used by alert persistence.');
 
 $config = [
     'consumable_alerts_enabled' => true,
