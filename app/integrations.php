@@ -6998,7 +6998,7 @@ function app_glpi_process_consumable_alerts(
 
         // Persist a creating marker before the external POST. If the IIS worker
         // stops after GLPI creates the ticket, a later poll must not create a duplicate.
-        $clearPreviousTicket = $unboundPreviousTicket || (is_array($existing)
+        $clearPreviousTicket = ($knownAssetMismatch ?? false) || (is_array($existing)
             && (int) ($existing['glpi_ticket_id'] ?? 0) > 0
             && $ticketId === null);
         $persistAlertState(
