@@ -5088,33 +5088,41 @@ function app_glpi_canon_copy_counter_correction(array $baseline, array $metrics,
  *
  * @return array{type:string,value:string}|null
  */
-function app_glpi_sync_result_identity(array $result): ?array
+function app_glpi_sync_result_identity_evidence(array $result): ?array
 {
     $type = trim((string) ($result['identity_type'] ?? ''));
     $value = trim((string) ($result['identity_value'] ?? ''));
-    if ($type === 'serial' && $value === '') {
-        $value = trim((string) ($result['serial'] ?? ''));
-    } elseif ($type === 'uuid_mac' && $value === '') {
-        $value = trim((string) ($result['identity_mac'] ?? ''));
-    }
-    if (!in_array($type, ['serial', 'uuid_mac'], true) || $value === '') {
-        return null;
-    }
-    return ['type' => $type, 'value' => $value];
+    if ($value === '' && $type === 'serial') $value = trim((string) ($result['serial'] ?? ''));
+    if ($value === '' && $type === 'uuid_mac') $value = trim((string) ($result['identity_mac'] ?? ''));
+    if (!in_array($type, ['serial', 'uuid_mac'], true) || $value === '') return null;
+    $serial = trim((string) ($result['serial'] ?? ''));
+    if ($serial === '' && $type === 'serial') $serial = $value;
+    $mac = app_normalize_mac_address($result['identity_mac'] ?? null);
+    if ($mac === null && $type === 'uuid_mac') $mac = app_normalize_mac_address($value);
+    return ['identity' => ['type' => $type, 'value' => $value], 'serial' => $serial, 'mac' => $mac ?? ''];
 }
 
-/** Resolve the GLPI-local day for a previous successful synchronization. */
+function app_glpi_printer_identity_equivalent(array $left, array $right): bool
+{
+    $a = $left['identity'] ?? $left;
+    $b = $right['identity'] ?? $right;
+    if (is_array($a) && is_array($b) && ($a['type'] ?? null) === ($b['type'] ?? null)
+        && trim((string) ($a['value'] ?? '')) !== ''
+        && trim((string) ($a['value'] ?? '')) === trim((string) ($b['value'] ?? ''))) return true;
+    $as = trim((string) ($left['serial'] ?? ''));
+    $bs = trim((string) ($right['serial'] ?? ''));
+    if ($as !== '' && $bs !== '' && hash_equals($as, $bs)) return true;
+    $am = app_normalize_mac_address($left['mac'] ?? $left['identity_mac'] ?? null);
+    $bm = app_normalize_mac_address($right['mac'] ?? $right['identity_mac'] ?? null);
+    return $am !== null && $bm !== null && hash_equals($am, $bm);
+}
+
+/** Read only a verified GLPI calendar date. Do not use PHP/IIS local time. */
 function app_glpi_sync_result_date(array $result): ?string
 {
     $date = trim((string) ($result['printer_log']['date'] ?? ''));
-    if (preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $date) !== 1) {
-        $timestamp = trim((string) ($result['sync_at'] ?? ''));
-        $date = preg_match('/^\\d{4}-\\d{2}-\\d{2}/', $timestamp, $matches) === 1 ? $matches[0] : '';
-    }
-    if (preg_match('/^(\\d{4})-(\\d{2})-(\\d{2})$/D', $date, $matches) !== 1
-        || !checkdate((int) $matches[2], (int) $matches[3], (int) $matches[1])) {
-        return null;
-    }
+    if (preg_match('/^(\\d{4})-(\\d{2})-(\\d{2})$/D', $date, $m) !== 1
+        || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) return null;
     return $date;
 }
 
@@ -5128,21 +5136,17 @@ function app_glpi_identity_next_date(string $date): string
 }
 
 function app_glpi_store_printer_identity_state(
-    PDO $db,
-    int $printerId,
-    array $active,
-    ?array $pending,
-    ?string $detectedDate,
-    ?string $effectiveDate
+    PDO $db, int $printerId, array $active, ?array $pending, ?string $detectedDate, ?string $effectiveDate,
+    ?int $glpiPrinterId = null, array $activeEvidence = [], array $pendingEvidence = []
 ): void {
     $statement = $db->prepare(<<<'SQL'
         INSERT INTO glpi_printer_identity_state (
-            printer_id, active_identity_type, active_identity_value,
-            pending_identity_type, pending_identity_value,
-            replacement_detected_date, reset_effective_date, updated_at
+            printer_id, active_identity_type, active_identity_value, pending_identity_type, pending_identity_value,
+            replacement_detected_date, reset_effective_date, updated_at, glpi_printer_id,
+            active_serial, active_uuid_mac, pending_serial, pending_uuid_mac
         ) VALUES (
-            :printer_id, :active_type, :active_value,
-            :pending_type, :pending_value, :detected_date, :effective_date, :updated_at
+            :printer_id, :active_type, :active_value, :pending_type, :pending_value, :detected_date,
+            :effective_date, :updated_at, :asset_id, :active_serial, :active_mac, :pending_serial, :pending_mac
         )
         ON CONFLICT(printer_id) DO UPDATE SET
             active_identity_type = excluded.active_identity_type,
@@ -5151,182 +5155,265 @@ function app_glpi_store_printer_identity_state(
             pending_identity_value = excluded.pending_identity_value,
             replacement_detected_date = excluded.replacement_detected_date,
             reset_effective_date = excluded.reset_effective_date,
-            updated_at = excluded.updated_at
+            updated_at = excluded.updated_at,
+            glpi_printer_id = COALESCE(excluded.glpi_printer_id, glpi_printer_identity_state.glpi_printer_id),
+            active_serial = COALESCE(NULLIF(excluded.active_serial, ''), glpi_printer_identity_state.active_serial),
+            active_uuid_mac = COALESCE(NULLIF(excluded.active_uuid_mac, ''), glpi_printer_identity_state.active_uuid_mac),
+            pending_serial = excluded.pending_serial, pending_uuid_mac = excluded.pending_uuid_mac
     SQL);
     $statement->execute([
-        ':printer_id' => $printerId,
-        ':active_type' => $active['type'],
-        ':active_value' => $active['value'],
-        ':pending_type' => $pending['type'] ?? null,
-        ':pending_value' => $pending['value'] ?? null,
-        ':detected_date' => $detectedDate,
-        ':effective_date' => $effectiveDate,
-        ':updated_at' => gmdate('Y-m-d H:i:s'),
+        ':printer_id' => $printerId, ':active_type' => $active['type'], ':active_value' => $active['value'],
+        ':pending_type' => $pending['type'] ?? null, ':pending_value' => $pending['value'] ?? null,
+        ':detected_date' => $detectedDate, ':effective_date' => $effectiveDate, ':updated_at' => gmdate('Y-m-d H:i:s'),
+        ':asset_id' => $glpiPrinterId, ':active_serial' => trim((string) ($activeEvidence['serial'] ?? '')),
+        ':active_mac' => app_normalize_mac_address($activeEvidence['mac'] ?? null) ?? '',
+        ':pending_serial' => $pending === null ? null : trim((string) ($pendingEvidence['serial'] ?? '')),
+        ':pending_mac' => $pending === null ? null : (app_normalize_mac_address($pendingEvidence['mac'] ?? null) ?? ''),
     ]);
 }
 
-/**
- * The detection day remains the old device's final daily point; a counter reset
- * is authorized only from the next GLPI calendar day.
- *
- * @return array{action:string,active_identity:array,pending_identity:?array,detected_date:?string,effective_date:?string}
- */
+function app_glpi_printer_identity_state(PDO $db, int $printerId): ?array
+{
+    $statement = $db->prepare('SELECT * FROM glpi_printer_identity_state WHERE printer_id = :id LIMIT 1');
+    $statement->execute([':id' => $printerId]);
+    $row = $statement->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : null;
+}
+
+function app_glpi_store_printer_identity_reset_snapshot(PDO $db, int $printerId, int $assetId, array $snapshot): void
+{
+    $statement = $db->prepare(<<<'SQL'
+        UPDATE glpi_printer_identity_state
+        SET reset_snapshot_json = :snapshot, reset_counter_attempted = 0, reset_counter_verified = 0,
+            reset_log_attempted = 0, reset_log_verified = 0, updated_at = :now
+        WHERE printer_id = :printer_id AND glpi_printer_id = :asset_id
+          AND pending_identity_type = :identity_type AND pending_identity_value = :identity_value
+    SQL);
+    $statement->execute([
+        ':snapshot' => json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        ':now' => gmdate('Y-m-d H:i:s'), ':printer_id' => $printerId, ':asset_id' => $assetId,
+        ':identity_type' => (string) ($snapshot['identity_type'] ?? ''), ':identity_value' => (string) ($snapshot['identity_value'] ?? ''),
+    ]);
+    if ($statement->rowCount() !== 1) throw new RuntimeException('No se pudo guardar el punto de recuperación del cambio de impresora.');
+}
+
+function app_glpi_mark_printer_identity_reset(PDO $db, int $printerId, int $assetId, string $resource): void
+{
+    $column = match ($resource) { 'counter' => 'reset_counter_verified', 'log' => 'reset_log_verified', default => throw new InvalidArgumentException('Recurso de reinicio no válido.') };
+    $attempted = $resource === 'counter' ? 'reset_counter_attempted' : 'reset_log_attempted';
+    $statement = $db->prepare('UPDATE glpi_printer_identity_state SET ' . $column . ' = 1, ' . $attempted . ' = 1, updated_at = :now WHERE printer_id = :printer_id AND glpi_printer_id = :asset_id');
+    $statement->execute([':now' => gmdate('Y-m-d H:i:s'), ':printer_id' => $printerId, ':asset_id' => $assetId]);
+    if ($statement->rowCount() !== 1) throw new RuntimeException('No se pudo persistir la verificación del recurso ' . $resource . '.');
+}
+
+function app_glpi_reconcile_printer_identity_reset(
+    PDO $db, callable $request, string $base, array $headers, int $localPrinterId, int $glpiPrinterId,
+    string $identityType, string $identityValue, string $glpiDate, ?string $serial, ?string $mac,
+    ?int $counterValue, array $printerLogMetrics, array $counterMappingMetadata, array $printerData
+): array {
+    $state = app_glpi_printer_identity_state($db, $localPrinterId);
+    if (!is_array($state) || (int) ($state['glpi_printer_id'] ?? 0) !== $glpiPrinterId
+        || (string) ($state['pending_identity_type'] ?? '') !== $identityType
+        || (string) ($state['pending_identity_value'] ?? '') !== $identityValue) {
+        return ['success' => false, 'message' => 'El ciclo pendiente no corresponde al activo y a la identidad GLPI verificados.'];
+    }
+    $encoded = trim((string) ($state['reset_snapshot_json'] ?? ''));
+    if ($encoded === '') {
+        if ($counterValue === null || $counterValue < 0) return ['success' => false, 'message' => 'No hay contador SNMP válido para completar el reinicio.'];
+        $snapshot = [
+            'glpi_printer_id' => $glpiPrinterId, 'identity_type' => $identityType, 'identity_value' => $identityValue,
+            'serial' => trim((string) $serial), 'mac' => app_normalize_mac_address($mac) ?? '',
+            'effective_date' => (string) ($state['reset_effective_date'] ?? $glpiDate),
+            'counter_value' => $counterValue, 'printer_log_metrics' => $printerLogMetrics,
+            'counter_mapping_metadata' => $counterMappingMetadata,
+        ];
+        app_glpi_store_printer_identity_reset_snapshot($db, $localPrinterId, $glpiPrinterId, $snapshot);
+        $state = app_glpi_printer_identity_state($db, $localPrinterId) ?? $state;
+    } else {
+        $snapshot = json_decode($encoded, true);
+        if (!is_array($snapshot) || (int) ($snapshot['glpi_printer_id'] ?? 0) !== $glpiPrinterId
+            || (string) ($snapshot['identity_type'] ?? '') !== $identityType || (string) ($snapshot['identity_value'] ?? '') !== $identityValue) {
+            return ['success' => false, 'message' => 'El punto de recuperación no coincide con la impresora pendiente; se bloquearon nuevas escrituras.'];
+        }
+    }
+    $date = trim((string) ($snapshot['effective_date'] ?? ''));
+    $counter = filter_var($snapshot['counter_value'] ?? null, FILTER_VALIDATE_INT);
+    if (preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $date) !== 1 || $counter === false || $counter === null || $counter < 0) {
+        return ['success' => false, 'message' => 'El snapshot no contiene fecha y contador válidos.'];
+    }
+
+    if ((int) ($state['reset_counter_verified'] ?? 0) !== 1) {
+        $current = filter_var($printerData['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
+        if ($current === false || $current === null || $current < 0) return ['success' => false, 'message' => 'GLPI no devolvió last_pages_counter verificable.'];
+        if ((int) $current !== (int) $counter) {
+            $put = $request($base . '/Printer/' . $glpiPrinterId, 'PUT', $headers,
+                json_encode(['input' => ['last_pages_counter' => (int) $counter]], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            if (!app_glpi_sync_response_ok($put)) return ['success' => false, 'message' => 'No se pudo actualizar last_pages_counter: ' . app_glpi_safe_message($put)];
+        }
+        $verify = app_glpi_catalog_read_request($request, $base . '/Printer/' . $glpiPrinterId, $headers);
+        $verified = app_glpi_sync_item_payload($verify['json'] ?? null);
+        $actual = filter_var($verified['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
+        if ((int) ($verify['status'] ?? 0) < 200 || (int) ($verify['status'] ?? 0) >= 300 || !is_array($verified)
+            || !app_glpi_identity_matches($verified, $identityType, $identityValue)
+            || $actual === false || $actual === null || (int) $actual !== (int) $counter) {
+            return ['success' => false, 'message' => 'El GET posterior no confirmó el contador del nuevo activo GLPI.'];
+        }
+        app_glpi_mark_printer_identity_reset($db, $localPrinterId, $glpiPrinterId, 'counter');
+    }
+
+    $state = app_glpi_printer_identity_state($db, $localPrinterId) ?? $state;
+    if ((int) ($state['reset_log_verified'] ?? 0) !== 1) {
+        $metrics = is_array($snapshot['printer_log_metrics'] ?? null) ? $snapshot['printer_log_metrics'] : [];
+        if ($metrics === []) {
+            app_glpi_mark_printer_identity_reset($db, $localPrinterId, $glpiPrinterId, 'log');
+        } else {
+            $log = app_glpi_sync_printer_log($request, $base, $glpiPrinterId, $headers, $date, $metrics, (int) $counter,
+                is_array($snapshot['counter_mapping_metadata'] ?? null) ? $snapshot['counter_mapping_metadata'] : [], true);
+            $status = (string) ($log['status'] ?? '');
+            if (!in_array($status, ['created_verified', 'updated_verified'], true)
+                && !str_starts_with($status, 'created_verified_with_reset_fields')
+                && !str_starts_with($status, 'updated_verified_with_reset_fields')) {
+                return ['success' => false, 'message' => 'El PrinterLog de ' . $date . ' no quedó verificado: ' . (string) ($log['message'] ?? $status)];
+            }
+            app_glpi_mark_printer_identity_reset($db, $localPrinterId, $glpiPrinterId, 'log');
+        }
+    }
+    $state = app_glpi_printer_identity_state($db, $localPrinterId) ?? $state;
+    if ((int) ($state['reset_counter_verified'] ?? 0) !== 1 || (int) ($state['reset_log_verified'] ?? 0) !== 1) {
+        return ['success' => false, 'message' => 'El reinicio sigue pendiente hasta verificar el contador y el PrinterLog.'];
+    }
+    app_glpi_commit_printer_identity_cycle($db, $localPrinterId, $identityType, $identityValue, $glpiPrinterId);
+    return ['success' => true, 'effective_date' => $date, 'message' => 'El contador actual y el PrinterLog de ' . $date . ' se verificaron; el ciclo quedó confirmado.'];
+}
+
 function app_glpi_prepare_printer_identity_cycle(
-    PDO $db,
-    int $printerId,
-    string $identityType,
-    string $identityValue,
-    string $glpiDate
+    PDO $db, int $printerId, string $identityType, string $identityValue, string $glpiDate,
+    ?int $glpiPrinterId = null, ?string $serial = null, ?string $mac = null
 ): array {
     if ($printerId < 1 || !in_array($identityType, ['serial', 'uuid_mac'], true) || trim($identityValue) === '') {
         throw new InvalidArgumentException('No se puede preparar el ciclo de identidad sin una identidad física verificada.');
     }
-    if (preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $glpiDate) !== 1) {
+    if (preg_match('/^(\\d{4})-(\\d{2})-(\\d{2})$/D', $glpiDate, $m) !== 1 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
         throw new InvalidArgumentException('GLPI no proporcionó una fecha válida para el ciclo de identidad.');
     }
+    if ($glpiPrinterId !== null && $glpiPrinterId < 1) throw new InvalidArgumentException('El activo GLPI no tiene un ID válido.');
 
     $current = ['type' => $identityType, 'value' => trim($identityValue)];
-    $statement = $db->prepare('SELECT * FROM glpi_printer_identity_state WHERE printer_id = :printer_id LIMIT 1');
-    $statement->execute([':printer_id' => $printerId]);
-    $state = $statement->fetch(PDO::FETCH_ASSOC);
+    $currentEvidence = ['identity' => $current, 'serial' => trim((string) $serial), 'mac' => app_normalize_mac_address($mac) ?? ''];
+    if ($currentEvidence['serial'] === '' && $identityType === 'serial') $currentEvidence['serial'] = $identityValue;
+    if ($currentEvidence['mac'] === '' && $identityType === 'uuid_mac') $currentEvidence['mac'] = app_normalize_mac_address($identityValue) ?? '';
 
+    $state = app_glpi_printer_identity_state($db, $printerId);
     if (is_array($state)) {
+        $stateAsset = (int) ($state['glpi_printer_id'] ?? 0);
+        if ($stateAsset < 1 && $glpiPrinterId !== null) {
+            $latest = $db->prepare('SELECT result_json FROM glpi_sync_runs WHERE printer_id = :id AND success = 1 ORDER BY id DESC LIMIT 1');
+            $latest->execute([':id' => $printerId]);
+            $latestResult = json_decode((string) ($latest->fetchColumn() ?: ''), true);
+            $stateAsset = is_array($latestResult) ? (int) ($latestResult['glpi_printer_id'] ?? 0) : 0;
+            if ($stateAsset === $glpiPrinterId) $db->prepare('UPDATE glpi_printer_identity_state SET glpi_printer_id = :asset WHERE printer_id = :id')->execute([':asset' => $glpiPrinterId, ':id' => $printerId]);
+        }
+        if ($glpiPrinterId !== null && $stateAsset !== $glpiPrinterId) {
+            app_glpi_store_printer_identity_state($db, $printerId, $current, null, null, null, $glpiPrinterId, $currentEvidence);
+            return ['action' => 'normal', 'active_identity' => $current, 'pending_identity' => null, 'detected_date' => null, 'effective_date' => null, 'asset_changed' => true];
+        }
         $active = ['type' => (string) $state['active_identity_type'], 'value' => (string) $state['active_identity_value']];
-        $pending = trim((string) ($state['pending_identity_type'] ?? '')) !== ''
-            && trim((string) ($state['pending_identity_value'] ?? '')) !== ''
-            ? ['type' => (string) $state['pending_identity_type'], 'value' => (string) $state['pending_identity_value']]
-            : null;
+        $activeEvidence = ['identity' => $active, 'serial' => trim((string) ($state['active_serial'] ?? '')), 'mac' => app_normalize_mac_address($state['active_uuid_mac'] ?? null) ?? ''];
+        if ($activeEvidence['serial'] === '' && $active['type'] === 'serial') $activeEvidence['serial'] = $active['value'];
+        if ($activeEvidence['mac'] === '' && $active['type'] === 'uuid_mac') $activeEvidence['mac'] = app_normalize_mac_address($active['value']) ?? '';
+        $pending = trim((string) ($state['pending_identity_type'] ?? '')) !== '' && trim((string) ($state['pending_identity_value'] ?? '')) !== ''
+            ? ['type' => (string) $state['pending_identity_type'], 'value' => (string) $state['pending_identity_value']] : null;
+        $pendingEvidence = ['identity' => $pending ?? [], 'serial' => trim((string) ($state['pending_serial'] ?? '')), 'mac' => app_normalize_mac_address($state['pending_uuid_mac'] ?? null) ?? ''];
+        if ($pending !== null && $pendingEvidence['serial'] === '' && $pending['type'] === 'serial') $pendingEvidence['serial'] = $pending['value'];
+        if ($pending !== null && $pendingEvidence['mac'] === '' && $pending['type'] === 'uuid_mac') $pendingEvidence['mac'] = app_normalize_mac_address($pending['value']) ?? '';
+        $partial = trim((string) ($state['reset_snapshot_json'] ?? '')) !== ''
+            && ((int) ($state['reset_counter_verified'] ?? 0) === 1 || (int) ($state['reset_log_verified'] ?? 0) === 1);
+
+        if ($pending !== null && app_glpi_printer_identity_equivalent($currentEvidence, $pendingEvidence)) {
+            $effective = (string) ($state['reset_effective_date'] ?? '');
+            if (preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $effective) !== 1) throw new RuntimeException('El cambio pendiente no tiene fecha efectiva válida.');
+            return ['action' => strcmp($glpiDate, $effective) >= 0 ? 'reset' : 'defer', 'active_identity' => $active, 'pending_identity' => $pending,
+                'detected_date' => (string) ($state['replacement_detected_date'] ?? ''), 'effective_date' => $effective];
+        }
         if ($pending !== null) {
-            if ($current === $pending) {
-                $effective = (string) ($state['reset_effective_date'] ?? '');
-                if (preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D', $effective) !== 1) {
-                    throw new RuntimeException('El cambio de impresora está pendiente, pero no tiene una fecha efectiva válida.');
-                }
-                return [
-                    'action' => strcmp($glpiDate, $effective) >= 0 ? 'reset' : 'defer',
-                    'active_identity' => $active,
-                    'pending_identity' => $pending,
-                    'detected_date' => (string) ($state['replacement_detected_date'] ?? ''),
-                    'effective_date' => $effective,
-                ];
-            }
-            if ($current === $active) {
-                app_glpi_store_printer_identity_state($db, $printerId, $active, null, null, null);
+            if ($partial) return ['action' => 'blocked', 'active_identity' => $active, 'pending_identity' => $pending,
+                'detected_date' => (string) ($state['replacement_detected_date'] ?? ''), 'effective_date' => (string) ($state['reset_effective_date'] ?? ''),
+                'reason' => 'Hay un reinicio parcial aplicado a otra identidad. Se bloqueó el ciclo para no perder la reconciliación del primer intento.'];
+            if (app_glpi_printer_identity_equivalent($currentEvidence, $activeEvidence)) {
+                app_glpi_store_printer_identity_state($db, $printerId, $active, null, null, null, $glpiPrinterId, $activeEvidence);
                 return ['action' => 'normal', 'active_identity' => $active, 'pending_identity' => null, 'detected_date' => null, 'effective_date' => null];
             }
-            $detected = $glpiDate;
-            $effective = app_glpi_identity_next_date($detected);
-            app_glpi_store_printer_identity_state($db, $printerId, $active, $current, $detected, $effective);
-            return ['action' => 'defer', 'active_identity' => $active, 'pending_identity' => $current, 'detected_date' => $detected, 'effective_date' => $effective];
-        }
-
-        if ($current === $active) {
+        } elseif (app_glpi_printer_identity_equivalent($currentEvidence, $activeEvidence)) {
+            $merged = ['identity' => $active, 'serial' => $currentEvidence['serial'] ?: $activeEvidence['serial'],
+                'mac' => $currentEvidence['mac'] ?: $activeEvidence['mac']];
+            app_glpi_store_printer_identity_state($db, $printerId, $active, null, null, null, $glpiPrinterId, $merged);
             return ['action' => 'normal', 'active_identity' => $active, 'pending_identity' => null, 'detected_date' => null, 'effective_date' => null];
         }
-
         $detected = $glpiDate;
         $effective = app_glpi_identity_next_date($detected);
-        app_glpi_store_printer_identity_state($db, $printerId, $active, $current, $detected, $effective);
+        app_glpi_store_printer_identity_state($db, $printerId, $active, $current, $detected, $effective, $glpiPrinterId, $activeEvidence, $currentEvidence);
         return ['action' => 'defer', 'active_identity' => $active, 'pending_identity' => $current, 'detected_date' => $detected, 'effective_date' => $effective];
     }
 
-    // Bootstrap using successful runs so a replacement already observed by
-    // the previous application build is still detected after upgrade.
-    $historyStatement = $db->prepare(<<<'SQL'
-        SELECT result_json FROM glpi_sync_runs
-        WHERE printer_id = :printer_id AND success = 1
-        ORDER BY id DESC LIMIT 100
-    SQL);
-    $historyStatement->execute([':printer_id' => $printerId]);
+    // Read the full history rather than a fixed 100-row tail; the preceding
+    // physical printer may be farther back after many successful replacement polls.
+    $query = $db->prepare('SELECT result_json FROM glpi_sync_runs WHERE printer_id = :id AND success = 1 ORDER BY id DESC');
+    $query->execute([':id' => $printerId]);
     $history = [];
-    foreach ($historyStatement->fetchAll(PDO::FETCH_COLUMN) as $json) {
-        $decoded = json_decode((string) $json, true);
-        if (!is_array($decoded)) {
-            continue;
-        }
-        $identity = app_glpi_sync_result_identity($decoded);
-        if ($identity !== null) {
-            $history[] = ['identity' => $identity, 'date' => app_glpi_sync_result_date($decoded)];
-        }
+    foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $json) {
+        $result = json_decode((string) $json, true);
+        if (!is_array($result) || ($glpiPrinterId !== null && (int) ($result['glpi_printer_id'] ?? 0) !== $glpiPrinterId)) continue;
+        $evidence = app_glpi_sync_result_identity_evidence($result);
+        if ($evidence !== null) $history[] = ['evidence' => $evidence, 'date' => app_glpi_sync_result_date($result)];
     }
-
-    $active = $current;
-    $pending = null;
-    $detectedDate = null;
+    $active = $current; $activeEvidence = $currentEvidence; $pending = null; $pendingEvidence = []; $detectedDate = null;
     if ($history !== []) {
-        $latest = $history[0]['identity'];
-        if ($latest !== $current) {
-            $active = $latest;
-            $pending = $current;
-            $detectedDate = $glpiDate;
+        $latest = $history[0]['evidence'];
+        if (!app_glpi_printer_identity_equivalent($latest, $currentEvidence)) {
+            $active = $latest['identity']; $activeEvidence = $latest; $pending = $current; $pendingEvidence = $currentEvidence; $detectedDate = $glpiDate;
         } else {
-            $firstCurrentDate = $history[0]['date'] ?? $glpiDate;
-            $previousIdentity = null;
+            $firstCurrentDate = null; $previous = null;
             foreach ($history as $entry) {
-                if ($entry['identity'] === $current) {
-                    if ($entry['date'] !== null) {
-                        $firstCurrentDate = $entry['date'];
-                    }
+                if (app_glpi_printer_identity_equivalent($entry['evidence'], $currentEvidence)) {
+                    if ($entry['date'] !== null) $firstCurrentDate = $entry['date'];
                     continue;
                 }
-                $previousIdentity = $entry['identity'];
-                break;
+                $previous = $entry['evidence']; break;
             }
-            if ($previousIdentity !== null) {
-                $active = $previousIdentity;
-                $pending = $current;
-                $detectedDate = $firstCurrentDate ?: $glpiDate;
+            if ($previous !== null) {
+                $active = $previous['identity']; $activeEvidence = $previous; $pending = $current; $pendingEvidence = $currentEvidence;
+                $detectedDate = $firstCurrentDate ?? $glpiDate;
             }
         }
     }
-
     if ($pending === null) {
-        app_glpi_store_printer_identity_state($db, $printerId, $active, null, null, null);
+        app_glpi_store_printer_identity_state($db, $printerId, $active, null, null, null, $glpiPrinterId, $activeEvidence);
         return ['action' => 'normal', 'active_identity' => $active, 'pending_identity' => null, 'detected_date' => null, 'effective_date' => null];
     }
-
-    $effectiveDate = app_glpi_identity_next_date((string) $detectedDate);
-    app_glpi_store_printer_identity_state($db, $printerId, $active, $pending, $detectedDate, $effectiveDate);
-    return [
-        'action' => strcmp($glpiDate, $effectiveDate) >= 0 ? 'reset' : 'defer',
-        'active_identity' => $active,
-        'pending_identity' => $pending,
-        'detected_date' => $detectedDate,
-        'effective_date' => $effectiveDate,
-    ];
+    $effective = app_glpi_identity_next_date((string) $detectedDate);
+    app_glpi_store_printer_identity_state($db, $printerId, $active, $pending, $detectedDate, $effective, $glpiPrinterId, $activeEvidence, $pendingEvidence);
+    return ['action' => strcmp($glpiDate, $effective) >= 0 ? 'reset' : 'defer', 'active_identity' => $active, 'pending_identity' => $pending,
+        'detected_date' => $detectedDate, 'effective_date' => $effective];
 }
 
-/** Commit the new identity only after both GLPI counter resources were verified. */
-function app_glpi_commit_printer_identity_cycle(PDO $db, int $printerId, string $identityType, string $identityValue): void
+function app_glpi_commit_printer_identity_cycle(PDO $db, int $printerId, string $identityType, string $identityValue, ?int $glpiPrinterId = null): void
 {
     $statement = $db->prepare(<<<'SQL'
         UPDATE glpi_printer_identity_state
-        SET active_identity_type = pending_identity_type,
-            active_identity_value = pending_identity_value,
-            pending_identity_type = NULL,
-            pending_identity_value = NULL,
-            replacement_detected_date = NULL,
-            reset_effective_date = NULL,
-            updated_at = :updated_at
-        WHERE printer_id = :printer_id
-          AND pending_identity_type = :identity_type
-          AND pending_identity_value = :identity_value
+        SET active_identity_type = pending_identity_type, active_identity_value = pending_identity_value,
+            active_serial = pending_serial, active_uuid_mac = pending_uuid_mac,
+            pending_identity_type = NULL, pending_identity_value = NULL, pending_serial = NULL, pending_uuid_mac = NULL,
+            replacement_detected_date = NULL, reset_effective_date = NULL, reset_snapshot_json = NULL,
+            reset_counter_attempted = 0, reset_counter_verified = 0, reset_log_attempted = 0, reset_log_verified = 0,
+            updated_at = :now
+        WHERE printer_id = :printer_id AND pending_identity_type = :identity_type AND pending_identity_value = :identity_value
+          AND (:asset_id IS NULL OR glpi_printer_id = :asset_id)
     SQL);
-    $statement->execute([
-        ':updated_at' => gmdate('Y-m-d H:i:s'),
-        ':printer_id' => $printerId,
-        ':identity_type' => $identityType,
-        ':identity_value' => $identityValue,
-    ]);
-    if ($statement->rowCount() !== 1) {
-        throw new RuntimeException('No se pudo finalizar de forma verificable el cambio de impresora pendiente.');
-    }
+    $statement->execute([':now' => gmdate('Y-m-d H:i:s'), ':printer_id' => $printerId, ':identity_type' => $identityType,
+        ':identity_value' => $identityValue, ':asset_id' => $glpiPrinterId]);
+    if ($statement->rowCount() !== 1) throw new RuntimeException('No se pudo finalizar de forma verificable el cambio de impresora pendiente.');
 }
 
-/**
- * Idempotently create/update today's native PrinterLog row through the native GLPI REST API V1.
- * The parent Printer has already been selected and re-verified by exact serial.
- */
 function app_glpi_sync_printer_log(
     callable $request,
     string $base,
@@ -6293,17 +6380,18 @@ function app_glpi_store_consumable_alert_state(
     string $lastError,
     string $triggeredAt,
     ?string $recoveredAt,
-    bool $clearTicket = false
+    bool $clearTicket = false,
+    ?int $glpiPrinterId = null
 ): void {
     $now = gmdate('Y-m-d H:i:s');
     $statement = $db->prepare(<<<'SQL'
         INSERT INTO glpi_consumable_alert_state (
             printer_id, consumable_key, consumable_name, percentage, threshold,
-            is_low, glpi_ticket_id, glpi_ticket_linked, status, last_error,
+            is_low, glpi_ticket_id, glpi_ticket_linked, glpi_printer_id, status, last_error,
             triggered_at, recovered_at, created_at, updated_at
         ) VALUES (
             :printer_id, :consumable_key, :consumable_name, :percentage, :threshold,
-            :is_low, :ticket_id, :ticket_linked, :status, :last_error,
+            :is_low, :ticket_id, :ticket_linked, :glpi_printer_id, :status, :last_error,
             :triggered_at, :recovered_at, :created_at, :updated_at
         )
         ON CONFLICT(printer_id, consumable_key) DO UPDATE SET
@@ -6321,6 +6409,7 @@ function app_glpi_store_consumable_alert_state(
                 WHEN excluded.glpi_ticket_id IS NOT NULL THEN excluded.glpi_ticket_linked
                 ELSE glpi_consumable_alert_state.glpi_ticket_linked
             END,
+            glpi_printer_id = COALESCE(excluded.glpi_printer_id, glpi_consumable_alert_state.glpi_printer_id),
             status = excluded.status,
             last_error = excluded.last_error,
             triggered_at = excluded.triggered_at,
@@ -6336,6 +6425,7 @@ function app_glpi_store_consumable_alert_state(
         ':is_low' => $isLow ? 1 : 0,
         ':ticket_id' => $ticketId,
         ':ticket_linked' => $ticketLinked ? 1 : 0,
+        ':glpi_printer_id' => $glpiPrinterId,
         ':status' => $status,
         ':last_error' => substr($lastError, 0, 1200),
         ':triggered_at' => $triggeredAt,
@@ -6368,85 +6458,51 @@ function app_glpi_consumable_ticket_is_terminal(callable $request, string $base,
  * @return array{success:bool,exists:bool,message:string}
  */
 function app_glpi_read_consumable_ticket_printer_relation(
-    callable $request,
-    string $base,
-    array $headers,
-    int $ticketId,
-    int $glpiPrinterId
+    callable $request, string $base, array $headers, int $ticketId, int $glpiPrinterId
 ): array {
     $url = $base . '/Ticket/' . $ticketId . '/Item_Ticket/?range=0-99&get_hateoas=false';
-    $response = $request($url, 'GET', $headers);
-    if ((int) ($response['status'] ?? 0) < 200
-        || (int) ($response['status'] ?? 0) >= 300
-        || !is_array($response['json'] ?? null)) {
-        return ['success' => false, 'exists' => false, 'message' => 'No se pudo leer la relación Item_Ticket del ticket #' . $ticketId . ': ' . app_glpi_safe_message($response)];
+    try { $response = $request($url, 'GET', $headers); }
+    catch (Throwable $exception) {
+        return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'No se pudo leer Item_Ticket del ticket #' . $ticketId . ': ' . $exception->getMessage()];
     }
-
+    if ((int) ($response['status'] ?? 0) < 200 || (int) ($response['status'] ?? 0) >= 300 || !is_array($response['json'] ?? null)) {
+        return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'No se pudo leer Item_Ticket del ticket #' . $ticketId . ': ' . app_glpi_safe_message($response)];
+    }
     $rows = app_glpi_sync_child_rows($response['json']);
     $total = app_glpi_response_collection_total($response);
-    if ($total !== null && $total > count($rows)) {
-        return ['success' => false, 'exists' => false, 'message' => 'GLPI devolvió una lista Item_Ticket incompleta para el ticket #' . $ticketId . '.'];
-    }
+    if ($total !== null && $total > count($rows)) return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'GLPI devolvió una lista Item_Ticket incompleta.'];
+    $ids = [];
     foreach ($rows as $row) {
-        $rowTicketId = filter_var($row['tickets_id'] ?? null, FILTER_VALIDATE_INT);
-        $rowPrinterId = filter_var($row['items_id'] ?? null, FILTER_VALIDATE_INT);
-        if (($row['itemtype'] ?? null) === 'Printer'
-            && $rowTicketId !== false && $rowTicketId !== null && (int) $rowTicketId === $ticketId
-            && $rowPrinterId !== false && $rowPrinterId !== null && (int) $rowPrinterId === $glpiPrinterId) {
-            return ['success' => true, 'exists' => true, 'message' => 'El ticket ya está asociado a la impresora GLPI #' . $glpiPrinterId . '.'];
-        }
+        if (($row['itemtype'] ?? null) !== 'Printer') continue;
+        $rowTicket = filter_var($row['tickets_id'] ?? null, FILTER_VALIDATE_INT);
+        $rowPrinter = filter_var($row['items_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($rowTicket !== false && $rowTicket !== null && (int) $rowTicket !== $ticketId) continue;
+        if ($rowPrinter !== false && $rowPrinter !== null && (int) $rowPrinter > 0) $ids[] = (int) $rowPrinter;
     }
-
-    return ['success' => true, 'exists' => false, 'message' => 'La relación exacta con la impresora todavía no existe.'];
+    $ids = array_values(array_unique($ids));
+    $exists = in_array($glpiPrinterId, $ids, true);
+    return ['success' => true, 'exists' => $exists, 'printer_ids' => $ids, 'message' => $exists ? 'Relación exacta verificada.' : 'La relación exacta todavía no existe.'];
 }
 
-/** Associate a native GLPI ticket with the existing native Printer asset and verify it by read-back. */
 function app_glpi_attach_consumable_ticket(
-    callable $request,
-    string $base,
-    array $headers,
-    int $ticketId,
-    int $glpiPrinterId
+    callable $request, string $base, array $headers, int $ticketId, int $glpiPrinterId
 ): array {
-    // Read first so retries after an ambiguous POST never create duplicate relations.
     $before = app_glpi_read_consumable_ticket_printer_relation($request, $base, $headers, $ticketId, $glpiPrinterId);
-    if (!$before['success']) {
-        return ['success' => false, 'message' => $before['message']];
-    }
-    if ($before['exists']) {
-        return ['success' => true, 'exists' => true, 'created' => false, 'verified_by_readback' => true, 'message' => $before['message']];
-    }
-
-    $payload = json_encode([
-        'input' => [
-            'tickets_id' => $ticketId,
-            'itemtype' => 'Printer',
-            'items_id' => $glpiPrinterId,
-        ],
-    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-    $response = $request($base . '/Item_Ticket/', 'POST', $headers, $payload);
-    if (!app_glpi_sync_response_ok($response)) {
-        return ['success' => false, 'message' => app_glpi_safe_message($response)];
-    }
-
+    if (!$before['success']) return ['success' => false, 'message' => $before['message']];
+    if ($before['exists']) return ['success' => true, 'exists' => true, 'created' => false, 'verified_by_readback' => true, 'message' => $before['message']];
+    $foreignIds = array_values(array_filter($before['printer_ids'], static fn (int $id): bool => $id !== $glpiPrinterId));
+    if ($foreignIds !== []) return ['success' => false, 'message' => 'El ticket ya está asociado a otra impresora GLPI (#' . implode(', #', $foreignIds) . '); no se creó un vínculo cruzado.'];
+    $body = json_encode(['input' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId]],
+        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    try { $post = $request($base . '/Item_Ticket/', 'POST', $headers, $body); }
+    catch (Throwable $exception) { return ['success' => false, 'message' => 'No se pudo confirmar el POST Item_Ticket: ' . $exception->getMessage()]; }
+    if (!app_glpi_sync_response_ok($post)) return ['success' => false, 'message' => app_glpi_safe_message($post)];
     $after = app_glpi_read_consumable_ticket_printer_relation($request, $base, $headers, $ticketId, $glpiPrinterId);
-    if (!$after['success']) {
-        return ['success' => false, 'message' => 'GLPI aceptó la relación, pero no fue posible verificarla mediante GET: ' . $after['message']];
-    }
-    if (!$after['exists']) {
-        return ['success' => false, 'message' => 'GLPI aceptó el POST Item_Ticket, pero el GET posterior no encontró la relación exacta con Printer #' . $glpiPrinterId . '.'];
-    }
-
-    return ['success' => true, 'exists' => true, 'created' => true, 'verified_by_readback' => true, 'message' => 'El ticket quedó relacionado y verificado mediante GET con la impresora GLPI #' . $glpiPrinterId . '.'];
+    if (!$after['success']) return ['success' => false, 'message' => 'POST aceptado, pero el GET de verificación falló: ' . $after['message']];
+    if (!$after['exists']) return ['success' => false, 'message' => 'El GET posterior no encontró la relación exacta con Printer #' . $glpiPrinterId . '.'];
+    return ['success' => true, 'exists' => true, 'created' => true, 'verified_by_readback' => true, 'message' => 'Relación Item_Ticket verificada mediante GET.'];
 }
 
-/**
- * Create one native GLPI demand ticket when a measurable consumable crosses
- * its configured threshold. State is stored locally so polling does not spam GLPI.
- * This function uses the native REST V1 Ticket and Item_Ticket resources.
- *
- * @return array{enabled:bool,results:array<int,array<string,mixed>>,failures:int,writes:array<int,array<string,mixed>>,message:string}
- */
 function app_glpi_process_consumable_alerts(
     PDO $db,
     array $config,
@@ -6483,6 +6539,11 @@ function app_glpi_process_consumable_alerts(
     $measurableCount = 0;
     $receptacleCount = 0;
     $now = gmdate('Y-m-d H:i:s');
+    $persistAlertState = static function (...$arguments) use ($glpiPrinterId): void {
+        if (count($arguments) === 13) $arguments[] = false;
+        if (count($arguments) === 14) $arguments[] = $glpiPrinterId;
+        app_glpi_store_consumable_alert_state(...$arguments);
+    };
 
     foreach ($supplies as $supply) {
         if (!is_array($supply)) {
@@ -6514,6 +6575,14 @@ function app_glpi_process_consumable_alerts(
         $colorant = trim((string) ($supply['colorant'] ?? ''));
         $name = $description !== '' ? $description : ($colorant !== '' ? 'Consumible ' . $colorant : 'Consumible ' . (string) ($supply['index'] ?? 'sin índice'));
         $existing = app_glpi_consumable_alert_state($db, $localPrinterId, $key);
+        $unboundPreviousTicket = false;
+        if (is_array($existing)) {
+            $storedAsset = filter_var($existing['glpi_printer_id'] ?? null, FILTER_VALIDATE_INT);
+            if ($storedAsset === false || $storedAsset === null || (int) $storedAsset !== $glpiPrinterId) {
+                $unboundPreviousTicket = (int) ($existing['glpi_ticket_id'] ?? 0) > 0;
+                $existing = null;
+            }
+        }
         $wasLow = is_array($existing) && (int) ($existing['is_low'] ?? 0) === 1;
         $ticketId = is_array($existing) && (int) ($existing['glpi_ticket_id'] ?? 0) > 0 ? (int) $existing['glpi_ticket_id'] : null;
         $ticketLinked = is_array($existing) && (int) ($existing['glpi_ticket_linked'] ?? 0) === 1;
@@ -6529,43 +6598,52 @@ function app_glpi_process_consumable_alerts(
             // Verify even older ticket links that were marked successful by a
             // prior build based only on the POST status. Repair a missing relation
             // without duplicating it, then retain the recovered alert episode.
+            $ticketMissing = $unboundPreviousTicket;
             if ($ticketId !== null) {
                 try {
-                    $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
-                    $ticketLinked = $link['success'];
-                    if ($ticketLinked) {
-                        $lastError = '';
-                        if (!empty($link['created'])) {
-                            $writes[] = [
-                                'method' => 'POST',
-                                'resource' => 'Item_Ticket',
-                                'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
-                                'verified_by_readback' => true,
-                            ];
+                    $ticketRead = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
+                    $ticketHttp = (int) ($ticketRead['status'] ?? 0);
+                    if ($ticketHttp === 404) {
+                        $ticketMissing = true;
+                        $ticketId = null;
+                        $ticketLinked = false;
+                    } elseif ($ticketHttp >= 200 && $ticketHttp < 300) {
+                        $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                        $ticketLinked = $link['success'];
+                        if ($ticketLinked) {
+                            $lastError = '';
+                            if (!empty($link['created'])) $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket',
+                                'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
+                        } else {
+                            // Historical relationship repair is best effort and must not
+                            // invalidate a separately verified Printer mapping.
+                            $lastError = $link['message'];
                         }
                     } else {
-                        $lastError = $link['message'];
-                        $failures++;
+                        $ticketLinked = false;
+                        $lastError = 'No se pudo confirmar el ticket histórico #' . $ticketId . ': ' . app_glpi_safe_message($ticketRead);
                     }
                 } catch (Throwable $exception) {
                     $ticketLinked = false;
                     $lastError = $exception->getMessage();
-                    $failures++;
                 }
             }
 
-            $recoveryStatus = ($ticketId === null || $ticketLinked) ? 'recovered' : 'recovered_link_pending';
+            $recoveryStatus = $ticketMissing ? 'recovered_ticket_missing'
+                : (($ticketId === null || $ticketLinked) ? 'recovered' : 'recovered_link_pending');
             $recoveryMessage = 'El nivel se recuperó a ' . $percentage . ' %; la alerta quedó rearmada. El ticket GLPI no se cierra automáticamente.';
-            if ($ticketId !== null && !$ticketLinked) {
-                $recoveryMessage .= ' No se pudo confirmar la relación del ticket con la impresora: ' . $lastError;
+            if ($ticketMissing) {
+                $recoveryMessage .= ' El ticket anterior ya no existe o no puede reasignarse de forma segura; se limpió su referencia local sin fallar la sincronización.';
+            } elseif ($ticketId !== null && !$ticketLinked) {
+                $recoveryMessage .= ' La reparación de la relación queda pendiente (no bloquea la sincronización): ' . $lastError;
             } elseif ($ticketId !== null) {
                 $recoveryMessage .= ' La relación del ticket con la impresora quedó verificada mediante GET.';
             }
 
-            app_glpi_store_consumable_alert_state(
+            $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 false, $ticketId, $ticketLinked, $recoveryStatus, $lastError, $triggeredAt,
-                $wasLow ? $now : $recoveredAt
+                $wasLow ? $now : $recoveredAt, $ticketMissing
             );
             $results[] = [
                 'consumable' => $name,
@@ -6583,7 +6661,7 @@ function app_glpi_process_consumable_alerts(
         if ($hasNotReachedThreshold) {
             // Between trigger and recovery levels: preserve an already active episode.
             if ($wasLow) {
-                app_glpi_store_consumable_alert_state(
+                $persistAlertState(
                     $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                     true, $ticketId, $ticketLinked, $status, (string) ($existing['last_error'] ?? ''),
                     $triggeredAt, $recoveredAt
@@ -6607,7 +6685,7 @@ function app_glpi_process_consumable_alerts(
                     'ticket_id' => null,
                     'message' => $lastError !== '' ? $lastError : 'Se evitó repetir el POST para no generar tickets duplicados. Revisa GLPI manualmente.',
                 ];
-                app_glpi_store_consumable_alert_state(
+                $persistAlertState(
                     $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                     true, null, false, 'creation_not_verified', $lastError, $triggeredAt, $recoveredAt
                 );
@@ -6634,7 +6712,7 @@ function app_glpi_process_consumable_alerts(
                     $failures++;
                 }
             }
-            app_glpi_store_consumable_alert_state(
+            $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 true, $ticketId, $ticketLinked, $ticketLinked ? 'created_linked' : 'link_failed', $lastError, $triggeredAt, null
             );
@@ -6667,7 +6745,7 @@ function app_glpi_process_consumable_alerts(
                 if ($terminal === null && $lastError === '') {
                     $lastError = 'GLPI no confirmó si el ticket anterior está resuelto/cerrado; se reutilizó para evitar duplicados.';
                 }
-                app_glpi_store_consumable_alert_state(
+                $persistAlertState(
                     $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                     true, $ticketId, $ticketLinked, 'reused_existing_ticket', $lastError, $triggeredAt, null
                 );
@@ -6687,7 +6765,7 @@ function app_glpi_process_consumable_alerts(
                         $lastError = $exception->getMessage();
                         $failures++;
                     }
-                    app_glpi_store_consumable_alert_state(
+                    $persistAlertState(
                         $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                         true, $ticketId, $ticketLinked, $ticketLinked ? 'linked_existing_ticket' : 'link_failed', $lastError, $triggeredAt, null
                     );
@@ -6708,10 +6786,10 @@ function app_glpi_process_consumable_alerts(
 
         // Persist a creating marker before the external POST. If the IIS worker
         // stops after GLPI creates the ticket, a later poll must not create a duplicate.
-        $clearPreviousTicket = is_array($existing)
+        $clearPreviousTicket = $unboundPreviousTicket || (is_array($existing)
             && (int) ($existing['glpi_ticket_id'] ?? 0) > 0
-            && $ticketId === null;
-        app_glpi_store_consumable_alert_state(
+            && $ticketId === null);
+        $persistAlertState(
             $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
             true, null, false, 'creating', '', $triggeredAt, null, $clearPreviousTicket
         );
@@ -6763,7 +6841,7 @@ function app_glpi_process_consumable_alerts(
             $ticketResponse = $request($base . '/Ticket/', 'POST', $headers, $ticketPayload);
         } catch (Throwable $exception) {
             $lastError = 'No se pudo confirmar la respuesta del POST Ticket. Se bloqueó el reintento automático para evitar tickets duplicados: ' . $exception->getMessage();
-            app_glpi_store_consumable_alert_state(
+            $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 true, null, false, 'creation_uncertain', $lastError, $triggeredAt, null
             );
@@ -6781,7 +6859,7 @@ function app_glpi_process_consumable_alerts(
             // the episode marker and do not blindly repeat Ticket creation.
             $definitivelyRejected = $httpStatus >= 400 && $httpStatus < 500 && $httpStatus !== 408;
             $lastError = 'GLPI rechazó la creación del ticket: ' . app_glpi_safe_message($ticketResponse);
-            app_glpi_store_consumable_alert_state(
+            $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 !$definitivelyRejected, null, false,
                 $definitivelyRejected ? 'creation_rejected_retryable' : 'creation_uncertain',
@@ -6804,7 +6882,7 @@ function app_glpi_process_consumable_alerts(
         $ticketId = app_glpi_catalog_created_id($ticketResponse);
         if ($ticketId === null) {
             $lastError = 'GLPI aceptó el POST Ticket, pero no devolvió un ID verificable. No se repetirá automáticamente la creación para evitar duplicados; revisa la lista de tickets en GLPI.';
-            app_glpi_store_consumable_alert_state(
+            $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 true, null, false, 'creation_id_missing', $lastError, $triggeredAt, null
             );
@@ -6830,7 +6908,7 @@ function app_glpi_process_consumable_alerts(
         if ($ticketLinked && !empty($link['created'])) {
             $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
         }
-        app_glpi_store_consumable_alert_state(
+        $persistAlertState(
             $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
             true, $ticketId, $ticketLinked, $ticketLinked ? 'created_linked' : 'link_failed', $linkMessage, $triggeredAt, null
         );
@@ -6984,7 +7062,7 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
         }
         $checks[] = app_diag_check('Autenticación GLPI', 'ok', 'Se inició una sesión REST V1.');
 
-        if ($printerLogMetrics !== []) {
+        if ($printerLogMetrics !== [] || $counter['value'] !== null) {
             // GLPI's session clock is already initialized in its configured
             // timezone (including the API user's timezone when enabled). Retry
             // short-lived API/session failures, especially in multi-printer runs.
@@ -7119,23 +7197,48 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                 : 'La MAC SNMP ' . $identityMac . ' coincide exactamente con el campo UUID de la impresora GLPI #' . $printerId . '. El UUID no fue modificado.'
         );
 
-        // Only current page counter is eligible. Initial counter is deliberately
-        // neither read for decisions nor included in the write payload.
         $identityCycle = ['action' => 'normal'];
         $localPrinterId = (int) (($config['local_printer']['id'] ?? 0));
-        if ($database instanceof PDO && $localPrinterId > 0 && $glpiDate !== null) {
+        if ($glpiDate === null && ($counter['value'] !== null || $printerLogMetrics !== [])) {
+            $identityCycle = ['action' => 'date_unavailable'];
+        } elseif ($database instanceof PDO && $localPrinterId > 0) {
             try {
-                $identityCycle = app_glpi_prepare_printer_identity_cycle($database, $localPrinterId, $identityType, $identityValue, $glpiDate);
+                $identityCycle = app_glpi_prepare_printer_identity_cycle($database, $localPrinterId, $identityType, $identityValue,
+                    (string) $glpiDate, $printerId, $serial, $identityMac);
             } catch (Throwable $identityException) {
-                return $fail(
-                    'No se pudo validar el cambio de impresora',
+                return $fail('No se pudo validar el cambio de impresora',
                     'Se detuvo la escritura de contadores porque no fue posible confirmar el ciclo de identidad física: ' . $identityException->getMessage(),
-                    array_merge($checks, [app_diag_check('Ciclo de identidad de impresora', 'error', $identityException->getMessage())])
-                );
+                    array_merge($checks, [app_diag_check('Ciclo de identidad de impresora', 'error', $identityException->getMessage())]));
             }
         }
-        $deferReplacementCounters = ($identityCycle['action'] ?? 'normal') === 'defer';
-        $allowCounterReset = ($identityCycle['action'] ?? 'normal') === 'reset';
+        if (($identityCycle['action'] ?? '') === 'blocked') {
+            $reason = (string) ($identityCycle['reason'] ?? 'El ciclo requiere reconciliación.');
+            return $fail('Reinicio de impresora pendiente de reconciliación', $reason,
+                array_merge($checks, [app_diag_check('Ciclo de identidad de impresora', 'error', $reason)]));
+        }
+        if (($identityCycle['action'] ?? '') === 'reset' && $database instanceof PDO && $localPrinterId > 0) {
+            try {
+                $reconciled = app_glpi_reconcile_printer_identity_reset(
+                    $database, $request, $base, $headers, $localPrinterId, $printerId, $identityType, $identityValue,
+                    (string) $glpiDate, $serial, $identityMac, $counter['value'] !== null ? (int) $counter['value'] : null,
+                    $printerLogMetrics, is_array($device['page_counter_mapping_metadata'] ?? null) ? $device['page_counter_mapping_metadata'] : [], $printerData
+                );
+                if (empty($reconciled['success'])) {
+                    $reason = (string) ($reconciled['message'] ?? 'No se pudo reconciliar el reinicio.');
+                    return $fail('Reinicio de impresora pendiente de reconciliación', $reason,
+                        array_merge($checks, [app_diag_check('Ciclo de identidad de impresora', 'error', $reason)]));
+                }
+                $identityCycle['committed'] = true;
+                $checks[] = app_diag_check('Ciclo de contadores de la nueva impresora', 'ok', (string) ($reconciled['message'] ?? 'El reinicio quedó verificado.'));
+            } catch (Throwable $identityException) {
+                return $fail('No se pudo completar el reinicio de la nueva impresora',
+                    'El estado se conservó para reintentar sin perder el primer punto diario: ' . $identityException->getMessage(),
+                    array_merge($checks, [app_diag_check('Ciclo de identidad de impresora', 'error', $identityException->getMessage())]));
+            }
+            $identityCycle['action'] = 'normal';
+        }
+        $deferReplacementCounters = in_array(($identityCycle['action'] ?? 'normal'), ['defer', 'date_unavailable'], true);
+        $allowCounterReset = false;
         if ($deferReplacementCounters) {
             $checks[] = app_diag_check(
                 'Cambio de impresora',
@@ -7344,6 +7447,8 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                 $checks[] = app_diag_check('Ciclo de contadores de la nueva impresora', 'warning', 'El cambio sigue pendiente porque no se verificaron tanto el contador actual como el PrinterLog. Se reintentará el reinicio controlado en la siguiente sincronización.');
             }
         }
+
+        if ($deferReplacementCounters && $failureCount === 0 && ($updatedCount + $unchangedCount) === 0) $unchangedCount++;
 
         if ($consumableUpdates !== []) {
             $childResponse = $request($base . '/Printer/' . $printerId . '/Printer_CartridgeInfo/?range=0-99', 'GET', $headers);
@@ -8362,6 +8467,7 @@ function app_glpi_create_unreachable_incident(
 
     $sessionToken = '';
     $appToken = '';
+    $ticketId = null;
     try {
         $userToken = app_decrypt_secret($userTokenCipher);
         if ($appTokenCipher !== '') {
@@ -8455,7 +8561,9 @@ function app_glpi_create_unreachable_incident(
             'message' => (string) $link['message'],
         ];
     } catch (Throwable $exception) {
-        return ['success' => false, 'retryable' => false, 'uncertain' => true, 'message' => 'No se pudo confirmar el resultado de la creación de la incidencia: ' . $exception->getMessage()];
+        return ['success' => false, 'retryable' => $ticketId !== null, 'uncertain' => $ticketId === null,
+            'ticket_id' => $ticketId, 'linked' => false,
+            'message' => 'No se pudo completar la relación de la incidencia: ' . $exception->getMessage()];
     } finally {
         if ($sessionToken !== '') {
             $headers = ['Accept: application/json', 'Content-Type: application/json', 'Session-Token: ' . $sessionToken];
