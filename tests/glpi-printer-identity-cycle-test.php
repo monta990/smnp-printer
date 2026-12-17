@@ -48,6 +48,13 @@ $oldResult = [
     'sync_at' => '2026-12-16T08:00:00-07:00',
     'printer_log' => ['date' => '2026-12-16', 'status' => 'updated_verified'],
 ];
+$oldResultWithoutGlpiDate = [
+    'identity_type' => 'serial',
+    'identity_value' => 'OLD-SERIAL',
+    'serial' => 'OLD-SERIAL',
+    'sync_at' => '2026-12-15T18:00:00-08:00',
+    'printer_log' => ['date' => null, 'status' => 'glpi_date_unavailable'],
+];
 $newResult = [
     'identity_type' => 'serial',
     'identity_value' => 'NEW-SERIAL',
@@ -55,6 +62,34 @@ $newResult = [
     'sync_at' => '2026-12-16T12:51:38-07:00',
     'printer_log' => ['date' => '2026-12-16', 'status' => 'updated_verified_with_reset_fields'],
 ];
+
+// If the earlier build saved a local timestamp but not GLPI's calendar date,
+// bootstrap must use the current authoritative GLPI date (Dec 16), not Dec 15.
+$noDateDb = new PDO('sqlite::memory:', null, null, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+]);
+$noDateDb->exec('PRAGMA foreign_keys = ON');
+$noDateDb->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+$noDateDb->exec("INSERT INTO printers (id, name) VALUES (11, 'Printer GLPI 11')");
+$noDateDb->exec(<<<'SQL'
+    CREATE TABLE glpi_sync_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id INTEGER NULL,
+        success INTEGER NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+SQL);
+$alertMigration['up']($noDateDb);
+$migration['up']($noDateDb);
+$assetBindingMigration['up']($noDateDb);
+$noDateInsert = $noDateDb->prepare('INSERT INTO glpi_sync_runs (printer_id, success, result_json, created_at) VALUES (11, 1, :json, :created)');
+$noDateInsert->execute([':json' => json_encode($oldResultWithoutGlpiDate), ':created' => '2026-12-16 02:00:00']);
+$noDateInsert->execute([':json' => json_encode($newResult), ':created' => '2026-12-16 16:00:00']);
+$noDateBootstrap = app_glpi_prepare_printer_identity_cycle($noDateDb, 11, 'serial', 'NEW-SERIAL', '2026-12-16');
+$assert(($noDateBootstrap['detected_date'] ?? '') === '2026-12-16' && ($noDateBootstrap['effective_date'] ?? '') === '2026-12-17'
+    && ($noDateBootstrap['action'] ?? '') === 'defer', 'Bootstrap without a historical GLPI date must defer from the current verified GLPI date, never from sync_at/local time.');
 $insert->execute([':json' => json_encode($oldResult), ':created' => '2026-12-16 15:00:00']);
 $insert->execute([':json' => json_encode($newResult), ':created' => '2026-12-16 19:51:38']);
 
