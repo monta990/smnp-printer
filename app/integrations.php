@@ -7060,7 +7060,7 @@ function app_glpi_process_consumable_alerts(
                 true, null, false, 'creation_uncertain', $lastError, $triggeredAt, null
             );
             $failures++;
-            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $percentageDirection, 'status' => 'creation_uncertain', 'ticket_id' => null, 'message' => $lastError];
+            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $percentageDirection, 'percentage_label' => $percentageLabel, 'status' => 'creation_uncertain', 'ticket_id' => null, 'message' => $lastError];
             continue;
         }
 
@@ -7101,7 +7101,7 @@ function app_glpi_process_consumable_alerts(
                 true, null, false, 'creation_id_missing', $lastError, $triggeredAt, null
             );
             $failures++;
-            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $percentageDirection, 'status' => 'creation_id_missing', 'ticket_id' => null, 'message' => $lastError];
+            $results[] = ['consumable' => $name, 'percentage' => (int) $percentage, 'threshold' => $supplyThreshold, 'direction' => $percentageDirection, 'percentage_label' => $percentageLabel, 'status' => 'creation_id_missing', 'ticket_id' => null, 'message' => $lastError];
             continue;
         }
 
