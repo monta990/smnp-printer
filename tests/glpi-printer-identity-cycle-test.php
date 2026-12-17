@@ -133,7 +133,7 @@ for ($i = 0; $i < 120; $i++) {
         ':created' => sprintf('2026-12-17 %02d:%02d:00', intdiv($i, 60), $i % 60),
     ]);
 }
-$firstSeen = app_glpi_prepare_printer_identity_cycle($db2, 11, 'serial', 'NEW-SERIAL', '2026-12-17');
+$firstSeen = app_glpi_prepare_printer_identity_cycle($db2, 11, 'serial', 'NEW-SERIAL', '2026-12-16');
 $assert(($firstSeen['action'] ?? '') === 'defer' && ($firstSeen['effective_date'] ?? '') === '2026-12-17', 'When the new serial is first seen after upgrade, old identity history beyond 100 successful polls must still detect and defer the transition.');
 
 fwrite(STDOUT, "Printer identity-cycle tests passed: {$assertions} assertions.\\n");
