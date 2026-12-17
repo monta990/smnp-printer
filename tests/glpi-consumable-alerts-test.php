@@ -63,6 +63,9 @@ $config = [
     'consumable_alert_threshold' => 15,
     'consumable_alert_urgency' => 3,
 ];
+
+$threshold100Config = $config;
+$threshold100Config['consumable_alert_threshold'] = 100;
 $supply = static fn (int $percentage): array => [[
     'index' => '1.1.1',
     'type' => 3,
@@ -298,6 +301,49 @@ $otherClassWasteType = [[
 $result = app_glpi_process_consumable_alerts($db, $config, $otherClassWasteType, $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 6, 'Supply type 4 must not change remaining-life semantics when the class is not receptacleThatIsFilled.');
 alert_check(($result['results'][0]['direction'] ?? '') === 'remaining', 'Only the MIB supply class, not its separate type value, determines fill direction.');
+
+// A threshold of 100% must still trigger at a 100% reading; the recovery
+// condition must not consume the same reading before the alert branch.
+$threshold100Db = new PDO('sqlite::memory:', null, null, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+]);
+$threshold100Db->exec('PRAGMA foreign_keys = ON');
+$threshold100Db->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+$threshold100Db->exec("INSERT INTO printers (id, name) VALUES (6, 'Threshold One Hundred')");
+$threshold100Db->exec(<<<'SQL'
+    CREATE TABLE glpi_sync_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id INTEGER NULL,
+        success INTEGER NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+SQL);
+$migration['up']($threshold100Db);
+$identityMigration['up']($threshold100Db);
+$assetBindingMigration['up']($threshold100Db);
+$before100 = $ticketCreates;
+$result100 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket.');
+alert_check(($result100['results'][0]['status'] ?? '') === 'created_linked', 'A 100% trigger must not be swallowed by the recovery condition.');
+
+// Legacy migration rows have no glpi_printer_id. Keep an ambiguous creation
+// marker active and never POST another Ticket just because migration 013 bound
+// no asset ID to that historical row.
+$legacyKey = app_glpi_consumable_alert_key($supply(10)[0]);
+app_glpi_store_consumable_alert_state(
+    $db, 1, $legacyKey, 'Black Toner Cartridge', 10, 15, true,
+    null, false, 'creation_uncertain', 'Previous Ticket POST outcome was ambiguous',
+    '2026-12-15 09:00:00', null, false, null
+);
+$db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 1');
+$beforeLegacyTicket = $ticketCreates;
+$legacyResult = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check($ticketCreates === $beforeLegacyTicket, 'An unbound legacy ambiguous creation marker must not create a duplicate GLPI ticket.');
+alert_check(($legacyResult['results'][0]['status'] ?? '') === 'creation_not_verified', 'An unbound ambiguous legacy episode must remain visible and blocked pending verification.');
+$legacyAdopted = app_glpi_consumable_alert_state($db, 1, $legacyKey);
+alert_check(is_array($legacyAdopted) && (int) ($legacyAdopted['glpi_printer_id'] ?? 0) === 55, 'The legacy alert episode should be bound to the current GLPI asset without losing its creation marker.');
 
 // A definitive 4xx rejection can be retried on the next ordinary sync after permissions are fixed.
 $printerFour = ['id' => 4, 'name' => 'Printer Four', 'ip_address' => '10.10.1.23'];
