@@ -6604,22 +6604,41 @@ function app_glpi_read_consumable_ticket_printer_relation(
     if ((int) ($response['status'] ?? 0) < 200 || (int) ($response['status'] ?? 0) >= 300 || !is_array($response['json'] ?? null)) {
         return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'No se pudo leer Item_Ticket del ticket #' . $ticketId . ': ' . app_glpi_safe_message($response)];
     }
-    $rows = app_glpi_sync_child_rows($response['json']);
+
+    $json = $response['json'];
+    $rawCollection = is_array($json) && isset($json['data']) && is_array($json['data']) ? $json['data'] : $json;
+    $rawCount = is_array($rawCollection) ? count($rawCollection) : 0;
+    $rows = app_glpi_sync_child_rows($json);
     $total = app_glpi_response_collection_total($response);
-    if ($total !== null && $total > count($rows)) return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'GLPI devolvió una lista Item_Ticket incompleta.'];
+
+    // Do not infer "no link" from a full, potentially truncated first page.
+    if ($total === null && $rawCount >= 100) {
+        return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'GLPI devolvió 100 relaciones Item_Ticket sin totalcount ni Content-Range. La lista podría estar truncada; no se creará ni modificará ningún vínculo.'];
+    }
+    if ($total !== null && ($total > $rawCount || $total > count($rows))) {
+        return ['success' => false, 'exists' => false, 'printer_ids' => [], 'message' => 'GLPI devolvió una lista Item_Ticket incompleta.'];
+    }
+
     $ids = [];
     foreach ($rows as $row) {
         if (($row['itemtype'] ?? null) !== 'Printer') continue;
-        $rowTicket = filter_var($row['tickets_id'] ?? null, FILTER_VALIDATE_INT);
-        $rowPrinter = filter_var($row['items_id'] ?? null, FILTER_VALIDATE_INT);
-        if ($rowTicket !== false && $rowTicket !== null && (int) $rowTicket !== $ticketId) continue;
-        if ($rowPrinter !== false && $rowPrinter !== null && (int) $rowPrinter > 0) $ids[] = (int) $rowPrinter;
+        $rowTicket = filter_var($row['tickets_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $rowPrinter = filter_var($row['items_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        // A printer row with no valid ticket ID is inconclusive, not proof of
+        // the requested relation and not proof that creating one is safe.
+        if ($rowTicket === false || $rowTicket === null) {
+            return ['success' => false, 'exists' => false, 'printer_ids' => $ids, 'message' => 'GLPI devolvió una relación Printer sin tickets_id válido; no se puede verificar el ticket solicitado.'];
+        }
+        if ((int) $rowTicket !== $ticketId) continue;
+        if ($rowPrinter === false || $rowPrinter === null) {
+            return ['success' => false, 'exists' => false, 'printer_ids' => $ids, 'message' => 'GLPI devolvió una relación del ticket sin items_id válido; no se puede verificar la impresora.'];
+        }
+        $ids[] = (int) $rowPrinter;
     }
     $ids = array_values(array_unique($ids));
     $exists = in_array($glpiPrinterId, $ids, true);
     return ['success' => true, 'exists' => $exists, 'printer_ids' => $ids, 'message' => $exists ? 'Relación exacta verificada.' : 'La relación exacta todavía no existe.'];
 }
-
 function app_glpi_attach_consumable_ticket(
     callable $request, string $base, array $headers, int $ticketId, int $glpiPrinterId
 ): array {
