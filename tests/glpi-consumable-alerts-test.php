@@ -80,13 +80,14 @@ $sourcePrinter = ['id' => 1, 'name' => 'Printer One', 'ip_address' => '10.10.1.2
 $ticketCreates = 0;
 $ticketDescriptions = [];
 $itemTicketCreates = 0;
+$itemTicketAttempts = 0;
 $itemTicketRelations = [];
 $ticketStatus = 2;
 $nextTicketId = 100;
 $linkShouldFail = false;
 $ticketShouldFail = false;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$itemTicketCreates, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
@@ -120,6 +121,7 @@ $transport = static function (string $url, string $method, array $headers = [], 
         return ['status' => 201, 'body' => json_encode(['id' => $id]), 'json' => ['id' => $id]];
     }
     if ($method === 'POST' && str_ends_with($url, '/Item_Ticket/')) {
+        $itemTicketAttempts++;
         $itemTicketCreates++;
         $payload = json_decode((string) $body, true);
         alert_check(($payload['input']['itemtype'] ?? null) === 'Printer', 'Item_Ticket relation must target the native Printer itemtype.');
@@ -164,7 +166,7 @@ $linkShouldFail = true;
 $printerTwo = ['id' => 2, 'name' => 'Printer Two', 'ip_address' => '10.10.1.21'];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 2, 'Second printer should create one separate ticket.');
-alert_check($itemTicketCreates === 2, 'The first Item_Ticket attempt for printer two should be made once.');
+alert_check($itemTicketAttempts === 2, 'The first Item_Ticket attempt for printer two should be made once.');
 alert_check(($result['results'][0]['status'] ?? '') === 'created_link_pending', 'A failed Item_Ticket must be reported as pending.');
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(9), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
@@ -174,7 +176,7 @@ $retryRelationSequence = array_values(array_map(
 ));
 alert_check($retryRelationSequence === ['GET', 'POST', 'GET'], 'A failed association must be retried only after a missing-relation GET and verified by a final GET.');
 alert_check($ticketCreates === 2, 'Retrying an association must never create a second Ticket.');
-alert_check($itemTicketCreates === 3, 'A failed Item_Ticket must be retried only after GET confirms that the relation is absent.');
+alert_check($itemTicketAttempts === 3, 'A failed Item_Ticket must be retried only after GET confirms that the relation is absent.');
 alert_check(($result['results'][0]['status'] ?? '') === 'already_created_linked', 'A later poll should retry and complete only the Item_Ticket relation.');
 alert_check(($result['writes'][0]['verified_by_readback'] ?? false) === true, 'A retried Item_Ticket relation must also be verified by GET.');
 
