@@ -247,10 +247,12 @@ $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(84), $pr
 alert_check($ticketCreates === 3, 'A class-4 receptacle with 84% free space must not trigger a 15%-remaining alert.');
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(15), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 4, 'A class-4 receptacle at 15% free space must trigger one ticket.');
-$class4Result = array_values(array_filter(
+$class4Results = array_values(array_filter(
     $result['results'],
     static fn (array $item): bool => ($item['consumable'] ?? '') === 'Waste Toner Container'
-))[0] ?? [];
+));
+$class4Result = $class4Results[0] ?? [];
+alert_check($class4Results !== [], 'The class-four waste-toner consumable must be represented in alert results.');
 alert_check(($class4Result['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 result must use remaining-space label.');
 alert_check((int) ($class4Result['threshold'] ?? 0) === 15, 'Class-4 receptacle threshold must use the configured 15% remaining value.');
 
