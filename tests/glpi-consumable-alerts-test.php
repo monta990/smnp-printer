@@ -98,7 +98,15 @@ $transport = static function (string $url, string $method, array $headers = [], 
         alert_check(($payload['input']['type'] ?? null) === 2, 'Consumable request must use the native GLPI demand ticket type.');
         alert_check(($payload['input']['urgency'] ?? null) === 3, 'Configured GLPI urgency must be sent.');
         alert_check(($payload['input']['entities_id'] ?? null) === 4, 'New ticket must inherit the printer entity.');
-        alert_check((str_contains((string) ($payload['input']['content'] ?? ''), '10 %') || str_contains((string) ($payload['input']['content'] ?? ''), '85 %') || str_contains((string) ($payload['input']['content'] ?? ''), '15 %')),  'Ticket description must include the measured SNMP percentage.');
+        alert_check(
+            str_contains((string) ($payload['input']['content'] ?? ''), 'reportado por SNMP: 10 %')
+                || str_contains((string) ($payload['input']['content'] ?? ''), 'reportado por SNMP: 15 %'),
+            'Ticket description must include the exact measured SNMP percentage, independently of the configured threshold.'
+        );
+        alert_check(
+            str_contains((string) ($payload['input']['content'] ?? ''), 'Umbral de alerta: 15 %'),
+            'Ticket description must report the configured alert threshold separately from the measured percentage.'
+        );
         $id = $nextTicketId++;
         return ['status' => 201, 'body' => json_encode(['id' => $id]), 'json' => ['id' => $id]];
     }
