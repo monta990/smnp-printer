@@ -5106,12 +5106,20 @@ function app_glpi_printer_identity_equivalent(array $left, array $right): bool
 {
     $a = $left['identity'] ?? $left;
     $b = $right['identity'] ?? $right;
+    $as = trim((string) ($left['serial'] ?? ''));
+    $bs = trim((string) ($right['serial'] ?? ''));
+
+    // Two verified serials take precedence over every fallback identifier.
+    // A shared/reused MAC must never conceal a physical printer replacement.
+    if ($as !== '' && $bs !== '') return hash_equals($as, $bs);
+
+    // The selected identity itself is authoritative when one side lacks
+    // corroborating serial evidence.
     if (is_array($a) && is_array($b) && ($a['type'] ?? null) === ($b['type'] ?? null)
         && trim((string) ($a['value'] ?? '')) !== ''
         && trim((string) ($a['value'] ?? '')) === trim((string) ($b['value'] ?? ''))) return true;
-    $as = trim((string) ($left['serial'] ?? ''));
-    $bs = trim((string) ($right['serial'] ?? ''));
-    if ($as !== '' && $bs !== '' && hash_equals($as, $bs)) return true;
+
+    // MAC is only a bridge when at least one verified serial is unavailable.
     $am = app_normalize_mac_address($left['mac'] ?? $left['identity_mac'] ?? null);
     $bm = app_normalize_mac_address($right['mac'] ?? $right['identity_mac'] ?? null);
     return $am !== null && $bm !== null && hash_equals($am, $bm);
@@ -5157,8 +5165,53 @@ function app_glpi_store_printer_identity_state(
             reset_effective_date = excluded.reset_effective_date,
             updated_at = excluded.updated_at,
             glpi_printer_id = COALESCE(excluded.glpi_printer_id, glpi_printer_identity_state.glpi_printer_id),
-            active_serial = COALESCE(NULLIF(excluded.active_serial, ''), glpi_printer_identity_state.active_serial),
-            active_uuid_mac = COALESCE(NULLIF(excluded.active_uuid_mac, ''), glpi_printer_identity_state.active_uuid_mac),
+            active_serial = CASE
+                WHEN excluded.glpi_printer_id IS NOT NULL
+                    AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id
+                THEN NULLIF(excluded.active_serial, '')
+                ELSE COALESCE(NULLIF(excluded.active_serial, ''), glpi_printer_identity_state.active_serial)
+            END,
+            active_uuid_mac = CASE
+                WHEN excluded.glpi_printer_id IS NOT NULL
+                    AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id
+                THEN NULLIF(excluded.active_uuid_mac, '')
+                ELSE COALESCE(NULLIF(excluded.active_uuid_mac, ''), glpi_printer_identity_state.active_uuid_mac)
+            END,
+            reset_snapshot_json = CASE
+                WHEN (excluded.glpi_printer_id IS NOT NULL
+                        AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id)
+                    OR excluded.pending_identity_type IS NOT glpi_printer_identity_state.pending_identity_type
+                    OR excluded.pending_identity_value IS NOT glpi_printer_identity_state.pending_identity_value
+                THEN NULL ELSE glpi_printer_identity_state.reset_snapshot_json
+            END,
+            reset_counter_attempted = CASE
+                WHEN (excluded.glpi_printer_id IS NOT NULL
+                        AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id)
+                    OR excluded.pending_identity_type IS NOT glpi_printer_identity_state.pending_identity_type
+                    OR excluded.pending_identity_value IS NOT glpi_printer_identity_state.pending_identity_value
+                THEN 0 ELSE glpi_printer_identity_state.reset_counter_attempted
+            END,
+            reset_counter_verified = CASE
+                WHEN (excluded.glpi_printer_id IS NOT NULL
+                        AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id)
+                    OR excluded.pending_identity_type IS NOT glpi_printer_identity_state.pending_identity_type
+                    OR excluded.pending_identity_value IS NOT glpi_printer_identity_state.pending_identity_value
+                THEN 0 ELSE glpi_printer_identity_state.reset_counter_verified
+            END,
+            reset_log_attempted = CASE
+                WHEN (excluded.glpi_printer_id IS NOT NULL
+                        AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id)
+                    OR excluded.pending_identity_type IS NOT glpi_printer_identity_state.pending_identity_type
+                    OR excluded.pending_identity_value IS NOT glpi_printer_identity_state.pending_identity_value
+                THEN 0 ELSE glpi_printer_identity_state.reset_log_attempted
+            END,
+            reset_log_verified = CASE
+                WHEN (excluded.glpi_printer_id IS NOT NULL
+                        AND excluded.glpi_printer_id IS NOT glpi_printer_identity_state.glpi_printer_id)
+                    OR excluded.pending_identity_type IS NOT glpi_printer_identity_state.pending_identity_type
+                    OR excluded.pending_identity_value IS NOT glpi_printer_identity_state.pending_identity_value
+                THEN 0 ELSE glpi_printer_identity_state.reset_log_verified
+            END,
             pending_serial = excluded.pending_serial, pending_uuid_mac = excluded.pending_uuid_mac
     SQL);
     $statement->execute([
@@ -5195,6 +5248,23 @@ function app_glpi_store_printer_identity_reset_snapshot(PDO $db, int $printerId,
         ':identity_type' => (string) ($snapshot['identity_type'] ?? ''), ':identity_value' => (string) ($snapshot['identity_value'] ?? ''),
     ]);
     if ($statement->rowCount() !== 1) throw new RuntimeException('No se pudo guardar el punto de recuperación del cambio de impresora.');
+}
+
+function app_glpi_mark_printer_identity_reset_attempt(PDO $db, int $printerId, int $assetId, string $resource, bool $attempted): void
+{
+    $column = match ($resource) {
+        'counter' => 'reset_counter_attempted',
+        'log' => 'reset_log_attempted',
+        default => throw new InvalidArgumentException('Recurso de reinicio no válido.'),
+    };
+    $statement = $db->prepare('UPDATE glpi_printer_identity_state SET ' . $column . ' = :attempted, updated_at = :now WHERE printer_id = :printer_id AND glpi_printer_id = :asset_id');
+    $statement->execute([
+        ':attempted' => $attempted ? 1 : 0,
+        ':now' => gmdate('Y-m-d H:i:s'),
+        ':printer_id' => $printerId,
+        ':asset_id' => $assetId,
+    ]);
+    if ($statement->rowCount() !== 1) throw new RuntimeException('No se pudo guardar el estado del intento ' . $resource . '.');
 }
 
 function app_glpi_mark_printer_identity_reset(PDO $db, int $printerId, int $assetId, string $resource): void
@@ -5327,7 +5397,12 @@ function app_glpi_prepare_printer_identity_cycle(
         if ($pending !== null && $pendingEvidence['serial'] === '' && $pending['type'] === 'serial') $pendingEvidence['serial'] = $pending['value'];
         if ($pending !== null && $pendingEvidence['mac'] === '' && $pending['type'] === 'uuid_mac') $pendingEvidence['mac'] = app_normalize_mac_address($pending['value']) ?? '';
         $partial = trim((string) ($state['reset_snapshot_json'] ?? '')) !== ''
-            && ((int) ($state['reset_counter_verified'] ?? 0) === 1 || (int) ($state['reset_log_verified'] ?? 0) === 1);
+            && (
+                (int) ($state['reset_counter_attempted'] ?? 0) === 1
+                || (int) ($state['reset_log_attempted'] ?? 0) === 1
+                || (int) ($state['reset_counter_verified'] ?? 0) === 1
+                || (int) ($state['reset_log_verified'] ?? 0) === 1
+            );
 
         if ($pending !== null && app_glpi_printer_identity_equivalent($currentEvidence, $pendingEvidence)) {
             $effective = (string) ($state['reset_effective_date'] ?? '');
@@ -5673,7 +5748,7 @@ function app_glpi_printer_log_run_bucket(array $syncResult): string
     if ($status === 'no_metrics') {
         return 'no_metrics';
     }
-    if ($status === 'counter_reset_detected') {
+    if (in_array($status, ['counter_reset_detected', 'replacement_deferred'], true)) {
         return 'blocked';
     }
     if ($status === 'not_attempted' && $log === []) {
@@ -7202,9 +7277,10 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
 
         $identityCycle = ['action' => 'normal'];
         $localPrinterId = (int) (($config['local_printer']['id'] ?? 0));
-        if ($glpiDate === null && ($counter['value'] !== null || $printerLogMetrics !== [])) {
+        $hasCounterWork = $counter['value'] !== null || $printerLogMetrics !== [];
+        if ($hasCounterWork && $glpiDate === null) {
             $identityCycle = ['action' => 'date_unavailable'];
-        } elseif ($database instanceof PDO && $localPrinterId > 0) {
+        } elseif ($hasCounterWork && $database instanceof PDO && $localPrinterId > 0) {
             try {
                 $identityCycle = app_glpi_prepare_printer_identity_cycle($database, $localPrinterId, $identityType, $identityValue,
                     (string) $glpiDate, $printerId, $serial, $identityMac);
@@ -7240,16 +7316,23 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
             }
             $identityCycle['action'] = 'normal';
         }
-        $deferReplacementCounters = in_array(($identityCycle['action'] ?? 'normal'), ['defer', 'date_unavailable'], true);
+        $deferReplacementCounters = ($identityCycle['action'] ?? 'normal') === 'defer';
+        $dateUnavailable = ($identityCycle['action'] ?? 'normal') === 'date_unavailable';
         $allowCounterReset = false;
         if ($deferReplacementCounters) {
+            $effectiveDate = (string) ($identityCycle['effective_date'] ?? '');
             $checks[] = app_diag_check(
                 'Cambio de impresora',
                 'warning',
                 'Se detectó una nueva identidad física. El día ' . (string) ($identityCycle['detected_date'] ?? $glpiDate)
                     . ' se conserva el histórico final del equipo anterior; los contadores de la nueva impresora se aplicarán desde '
-                    . (string) ($identityCycle['effective_date'] ?? app_glpi_identity_next_date($glpiDate)) . '.'
+                    . ($effectiveDate !== '' ? $effectiveDate : 'la siguiente fecha válida de GLPI') . '.'
             );
+        } elseif ($dateUnavailable) {
+            // Preserve the original getFullSession diagnostic; do not derive
+            // an effective date or replace it with an InvalidArgumentException.
+            $checks[] = app_diag_check('Cambio de impresora', 'warning',
+                'No se pudo preparar un ciclo de reemplazo porque GLPI no proporcionó una fecha válida. No se escribirán contadores hasta obtenerla.');
         } elseif ($allowCounterReset) {
             $checks[] = app_diag_check(
                 'Cambio de impresora',
