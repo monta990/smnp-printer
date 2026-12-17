@@ -79,6 +79,7 @@ $sourcePrinter = ['id' => 1, 'name' => 'Printer One', 'ip_address' => '10.10.1.2
 
 $ticketCreates = 0;
 $ticketDescriptions = [];
+$expectedTicketPercentage = 10;
 $itemTicketCreates = 0;
 $itemTicketAttempts = 0;
 $itemTicketRelations = [];
@@ -87,7 +88,7 @@ $nextTicketId = 100;
 $linkShouldFail = false;
 $ticketShouldFail = false;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$expectedTicketPercentage, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
@@ -107,10 +108,8 @@ $transport = static function (string $url, string $method, array $headers = [], 
         alert_check(($payload['input']['entities_id'] ?? null) === 4, 'New ticket must inherit the printer entity.');
         $content = (string) ($payload['input']['content'] ?? '');
         $ticketDescriptions[] = $content;
-        $expectedPercentages = [10, 15];
-        $expectedPercentage = $expectedPercentages[min($ticketCreates - 1, count($expectedPercentages) - 1)];
         alert_check(
-            str_contains($content, 'reportado por SNMP: ' . $expectedPercentage . ' %'),
+            str_contains($content, 'reportado por SNMP: ' . $expectedTicketPercentage . ' %'),
             'Ticket description must contain the exact measured percentage for this specific alert.'
         );
         alert_check(
@@ -144,6 +143,7 @@ $transport = static function (string $url, string $method, array $headers = [], 
 };
 
 // First threshold crossing creates one native ticket and its Item_Ticket relation.
+$expectedTicketPercentage = 10;
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 1, 'First threshold crossing must create exactly one Ticket.');
 alert_check($itemTicketCreates === 1, 'First threshold crossing must relate the ticket to the printer.');
@@ -164,9 +164,10 @@ alert_check(($result['results'][0]['status'] ?? '') === 'already_created_linked'
 // If Ticket creation succeeds but Item_Ticket fails, later polls retry only the relation.
 $linkShouldFail = true;
 $printerTwo = ['id' => 2, 'name' => 'Printer Two', 'ip_address' => '10.10.1.21'];
+$expectedTicketPercentage = 10;
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 2, 'Second printer should create one separate ticket.');
-alert_check($itemTicketAttempts === 2, 'The first Item_Ticket attempt for printer two should be made once; attempts=' . $itemTicketAttempts . ', result=' . json_encode($result['results'][0] ?? null) . ', requests=' . json_encode($requestLog));
+alert_check($itemTicketAttempts === 2, 'The first Item_Ticket attempt for printer two should be made once.');
 alert_check(($result['results'][0]['status'] ?? '') === 'created_link_pending', 'A failed Item_Ticket must be reported as pending.');
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(9), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
@@ -327,6 +328,7 @@ SQL);
 $migration['up']($threshold100Db);
 $identityMigration['up']($threshold100Db);
 $assetBindingMigration['up']($threshold100Db);
+$expectedTicketPercentage = 100;
 $before100 = $ticketCreates;
 $result100 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket.');
