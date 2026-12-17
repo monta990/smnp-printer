@@ -2,23 +2,23 @@
 
 ## Current handoff — 1.1.60
 
-- Application version: 1.1.60. SQLite schema target: 12; migration 012 adds local physical-printer identity-cycle state. This release requires no additional database migration.
+- Application version: 1.1.60. SQLite schema target: 13. Migration 012 adds local physical-printer identity-cycle state; migration 013 binds the cycle to the exact GLPI Printer asset, persists corroborating serial/MAC evidence, and makes reset recovery resumable and asset-specific.
 - When a verified printer serial/MAC identity changes, the detection day is kept as the previous physical printer's final GLPI daily history point. The current counter and PrinterLog are not overwritten on that day.
 - Starting on the next GLPI calendar day, a one-time authorized reset writes the new device's published cumulative counters, including lower total/B/W/color/scan/print/copy values. The reset is committed only after the current counter and daily PrinterLog are read back and verified. Monotonic protection resumes afterward.
-- Successful prior glpi_sync_runs are used to bootstrap identity state during upgrade, including a new serial already seen by the previous build on the day of replacement.
+- Successful prior glpi_sync_runs are used to bootstrap identity state during upgrade without a fixed 100-row cutoff, including a new serial already seen by the previous build on the day of replacement. A MAC fallback corroborated by the same verified MAC is treated as the same physical printer, not as a replacement.
 - All Printer-MIB class-4 supplies are interpreted according to RFC 3805: a class-4 row is a receptacle, and prtMarkerSuppliesLevel reports the free space remaining in that receptacle. The rule is manufacturer/model independent; no Canon-specific exception is used.
 - Class-4 supplies are labeled **Receptáculo (espacio libre)** and their measured percentage is labeled **Espacio libre restante**, so 100% clearly means available space, not a full bin. The configured threshold (15% by default) triggers at or below that remaining-space value; recovery uses the configured hysteresis. A false alert episode created by older fill-percentage logic is rearmed on the next sync once the free-space reading crosses the recovery level. Existing GLPI tickets are not deleted or automatically closed.
 - GLPI integration remains native REST API V1 only. No GLPI plugin is bundled or required.
 - Ticket-to-printer Item_Ticket relations are now read before POST and verified after POST through the native Ticket child collection. Retries detect an already-existing exact relation and do not create duplicate associations. Recovery of an older alert also rechecks and repairs a missing relation that an earlier build may have marked linked without read-back.
-- Regression coverage includes physical identity cycles, class-4 semantics across manufacturers, threshold/hysteresis behavior, recovery of a legacy false alert and verified/idempotent ticket associations. GitHub Actions must complete on the pull request before deployment.
+- Regression coverage includes physical identity cycles, serial-to-MAC continuity, more than 100 history rows during bootstrap, missing-GLPI-date write suppression, schema migration 013, class-4 semantics across manufacturers, threshold/hysteresis behavior, recovery of a legacy false alert and verified/idempotent ticket associations. GitHub Actions must complete on the pull request before deployment.
 
 ## Deployment notes for 1.1.60
 
 1. Back up the full existing storage directory, especially printers.sqlite and .application-key.
 2. Deploy over the existing application directory without replacing the storage directory.
-3. Open the application once so migration 012 is applied automatically.
+3. Open the application once so migrations 012 and 013 are applied automatically.
 4. Verify one replacement scenario: the detection-day row stays unchanged; the following GLPI day creates the new lower counter point and updates last_pages_counter.
-5. For any class-4 receptacle, verify that the diagnostic says “Espacio libre restante”: 100% must not trigger an alert and 15% remaining must trigger one. Close the already-created false ticket manually if it is still open.
+5. For any class-4 receptacle, verify that the diagnostic identifies **Receptáculo (espacio libre)** and reports **Espacio libre restante**: 100% must not trigger an alert and 15% remaining must trigger one. Close the already-created false ticket manually if it is still open.
 
 
 ## Release
