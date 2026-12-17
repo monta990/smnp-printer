@@ -242,7 +242,9 @@ app_glpi_store_consumable_alert_state(
     'created_linked',
     'Legacy class-4 fill-percentage interpretation',
     gmdate('Y-m-d H:i:s'),
-    null
+    null,
+    false,
+    59
 );
 $itemTicketRelations = array_values(array_filter(
     $itemTicketRelations,
