@@ -931,7 +931,16 @@ try {
         ], JSON_THROW_ON_ERROR),
         ':created' => '2026-12-03 09:00:00',
     ]);
-    app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'OLD-COUNTER-SERIAL', '2026-12-03', 55, 'OLD-COUNTER-SERIAL');
+    app_glpi_store_printer_identity_state(
+        $deferredCounterDb,
+        1,
+        ['type' => 'serial', 'value' => 'OLD-COUNTER-SERIAL'],
+        null,
+        null,
+        null,
+        55,
+        ['identity' => ['type' => 'serial', 'value' => 'OLD-COUNTER-SERIAL'], 'serial' => 'OLD-COUNTER-SERIAL', 'mac' => '']
+    );
     app_glpi_prepare_printer_identity_cycle($deferredCounterDb, 1, 'serial', 'NEW-COUNTER-SERIAL', '2026-12-03', 55, 'NEW-COUNTER-SERIAL');
     $deferredConfig = sync_config();
     $deferredConfig['local_printer'] = ['id' => 1, 'name' => 'Counter only', 'ip_address' => '10.10.1.50'];
