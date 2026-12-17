@@ -33,8 +33,12 @@ $db->exec(<<<'SQL'
         created_at TEXT NOT NULL
     )
 SQL);
+$alertMigration = require dirname(__DIR__) . '/database/migrations/010_glpi_consumable_alerts.php';
+$alertMigration['up']($db);
 $migration = require dirname(__DIR__) . '/database/migrations/012_glpi_printer_identity_cycles.php';
 $migration['up']($db);
+$assetBindingMigration = require dirname(__DIR__) . '/database/migrations/013_glpi_printer_identity_asset_binding.php';
+$assetBindingMigration['up']($db);
 
 $insert = $db->prepare('INSERT INTO glpi_sync_runs (printer_id, success, result_json, created_at) VALUES (11, 1, :json, :created)');
 $oldResult = [
@@ -53,6 +57,37 @@ $newResult = [
 ];
 $insert->execute([':json' => json_encode($oldResult), ':created' => '2026-12-16 15:00:00']);
 $insert->execute([':json' => json_encode($newResult), ':created' => '2026-12-16 19:51:38']);
+
+// A serial-to-MAC identity fallback with matching corroborating MAC is the same
+// physical printer and must retain normal monotonic protection.
+$fallbackDb = new PDO('sqlite::memory:', null, null, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+]);
+$fallbackDb->exec('PRAGMA foreign_keys = ON');
+$fallbackDb->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+$fallbackDb->exec("INSERT INTO printers (id, name) VALUES (11, 'Printer GLPI 11')");
+$fallbackDb->exec(<<<'SQL'
+    CREATE TABLE glpi_sync_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        printer_id INTEGER NULL,
+        success INTEGER NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+SQL);
+$alertMigration['up']($fallbackDb);
+$migration['up']($fallbackDb);
+$assetBindingMigration['up']($fallbackDb);
+app_glpi_prepare_printer_identity_cycle($fallbackDb, 11, 'serial', 'SERIAL-11', '2026-12-16', 55, 'SERIAL-11', '00:11:22:33:44:55');
+$fallback = app_glpi_prepare_printer_identity_cycle($fallbackDb, 11, 'uuid_mac', '00:11:22:33:44:55', '2026-12-16', 55, '', '00:11:22:33:44:55');
+$assert(($fallback['action'] ?? '') === 'normal', 'A verified MAC fallback with the same corroborating MAC must not be treated as a physical replacement.');
+$fallbackState = app_glpi_printer_identity_state($fallbackDb, 11);
+$assert(($fallbackState['active_identity_type'] ?? '') === 'serial' && ($fallbackState['active_identity_value'] ?? '') === 'SERIAL-11', 'Serial-to-MAC fallback must preserve the active canonical identity and its asset binding.');
+
+// A different MAC without corroborating serial evidence remains a replacement.
+$replacement = app_glpi_prepare_printer_identity_cycle($fallbackDb, 11, 'uuid_mac', '00:11:22:33:44:66', '2026-12-16', 55, '', '00:11:22:33:44:66');
+$assert(($replacement['action'] ?? '') === 'defer', 'A different verified physical MAC must still start a replacement cycle.');
 
 $detected = app_glpi_prepare_printer_identity_cycle($db, 11, 'serial', 'NEW-SERIAL', '2026-12-16');
 $assert(($detected['action'] ?? '') === 'defer', 'The detection day must defer all new-device counters.');
@@ -85,10 +120,20 @@ $db2->exec(<<<'SQL'
         created_at TEXT NOT NULL
     )
 SQL);
+$alertMigration['up']($db2);
 $migration['up']($db2);
+$assetBindingMigration['up']($db2);
 $insertOld = $db2->prepare('INSERT INTO glpi_sync_runs (printer_id, success, result_json, created_at) VALUES (11, 1, :json, :created)');
 $insertOld->execute([':json' => json_encode($oldResult), ':created' => '2026-12-16 15:00:00']);
-$firstSeen = app_glpi_prepare_printer_identity_cycle($db2, 11, 'serial', 'NEW-SERIAL', '2026-12-16');
-$assert(($firstSeen['action'] ?? '') === 'defer' && ($firstSeen['effective_date'] ?? '') === '2026-12-17', 'When the new serial is first seen after upgrade, old successful history must still detect and defer the transition.');
+// More than 100 successful rows from the current physical identity must not
+// hide the immediately preceding identity during the upgrade bootstrap.
+for ($i = 0; $i < 120; $i++) {
+    $insertOld->execute([
+        ':json' => json_encode($newResult),
+        ':created' => sprintf('2026-12-17 %02d:%02d:00', intdiv($i, 60), $i % 60),
+    ]);
+}
+$firstSeen = app_glpi_prepare_printer_identity_cycle($db2, 11, 'serial', 'NEW-SERIAL', '2026-12-17');
+$assert(($firstSeen['action'] ?? '') === 'defer' && ($firstSeen['effective_date'] ?? '') === '2026-12-17', 'When the new serial is first seen after upgrade, old identity history beyond 100 successful polls must still detect and defer the transition.');
 
 fwrite(STDOUT, "Printer identity-cycle tests passed: {$assertions} assertions.\\n");
