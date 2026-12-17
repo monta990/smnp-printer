@@ -345,6 +345,32 @@ alert_check(($legacyResult['results'][0]['status'] ?? '') === 'creation_not_veri
 $legacyAdopted = app_glpi_consumable_alert_state($db, 1, $legacyKey);
 alert_check(is_array($legacyAdopted) && (int) ($legacyAdopted['glpi_printer_id'] ?? 0) === 55, 'The legacy alert episode should be bound to the current GLPI asset without losing its creation marker.');
 
+// An old schema-010 episode with a ticket ID and an exact existing link
+// must be adopted after schema 013 without creating a replacement ticket.
+$legacyLinkedSupply = $supply(10)[0];
+$legacyLinkedKey = app_glpi_consumable_alert_key($legacyLinkedSupply);
+$legacyLinkedTicket = 1666;
+$itemTicketRelations[] = ['tickets_id' => $legacyLinkedTicket, 'itemtype' => 'Printer', 'items_id' => 55];
+app_glpi_store_consumable_alert_state(
+    $db, 1, $legacyLinkedKey, 'Black Toner Cartridge', 10, 15, true,
+    $legacyLinkedTicket, true, 'created_linked', 'Legacy state before asset binding',
+    '2026-12-15 10:00:00', null, false, null
+);
+$db->exec("UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 1 AND consumable_key = " . $db->quote($legacyLinkedKey));
+$beforeLegacyLinkedTickets = $ticketCreates;
+$beforeLegacyLinkedRelations = $itemTicketCreates;
+$legacyLinkedResult = app_glpi_process_consumable_alerts(
+    $db, $config, $supply(10), $printerData, $sourcePrinter, 1, 55,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+alert_check($ticketCreates === $beforeLegacyLinkedTickets, 'Adopting a legacy ticket already linked to the same printer must not create a second Ticket.');
+alert_check($itemTicketCreates === $beforeLegacyLinkedRelations, 'Adopting a legacy exact relation must not POST Item_Ticket again.');
+alert_check(($legacyLinkedResult['results'][0]['status'] ?? '') === 'already_created_linked', 'A legacy ticket with a verified exact relation must become the active alert episode.');
+$legacyLinkedState = app_glpi_consumable_alert_state($db, 1, $legacyLinkedKey);
+alert_check(is_array($legacyLinkedState) && (int) ($legacyLinkedState['glpi_printer_id'] ?? 0) === 55
+    && (int) ($legacyLinkedState['glpi_ticket_id'] ?? 0) === $legacyLinkedTicket,
+    'Adoption must persist both the exact GLPI asset binding and the original ticket ID.');
+
 // A definitive 4xx rejection can be retried on the next ordinary sync after permissions are fixed.
 $printerFour = ['id' => 4, 'name' => 'Printer Four', 'ip_address' => '10.10.1.23'];
 $ticketShouldFail = true;
