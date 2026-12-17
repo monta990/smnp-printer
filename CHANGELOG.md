@@ -10,7 +10,7 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 - La regla aplica a todos los fabricantes, modelos y descripciones; se eliminó la excepción exclusiva de Canon MF1538C II. La clase se etiqueta **Receptáculo (espacio libre)** y el porcentaje **Espacio libre restante**, para dejar claro que un 100 % representa disponibilidad y no llenado.
 - Las alertas de cualquier receptáculo clase 4 utilizan el umbral configurado de espacio libre restante (15 % por defecto); se activa al alcanzar ese porcentaje o menos y se rearma al superar la histéresis.
 - Las etiquetas y metadatos heredados que indiquen porcentaje de llenado se normalizan por clase SNMP para evitar alertas falsas. Los episodios incorrectos anteriores se rearman en la siguiente sincronización cuando el espacio libre vuelve a estar por encima del umbral de recuperación; los tickets ya creados no se eliminan ni se cierran automáticamente.
-- Versión de aplicación: 1.1.60; esquema SQLite: 12 (sin migración).
+- Versión de aplicación: 1.1.60; esquema SQLite: 13. La migración 013 vincula cada ciclo de identidad al ID de activo GLPI, persiste evidencia corroborante de serie/MAC y guarda el snapshot y las verificaciones del reinicio.
 
 ## 1.1.59 - 2026-12-16
 
