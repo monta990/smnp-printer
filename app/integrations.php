@@ -6746,7 +6746,8 @@ function app_glpi_process_consumable_alerts(
         $lastError = '';
         $status = (string) ($existing['status'] ?? 'normal');
 
-        $hasRecovered = $percentage >= $supplyRecoveryThreshold;
+        // Keep trigger and recovery disjoint even when the configured trigger is 100%.
+        $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
         if ($hasRecovered) {
