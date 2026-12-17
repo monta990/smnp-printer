@@ -901,7 +901,11 @@ try {
     $v1DeniedResult = app_sync_glpi_printer(sync_config(), $v1RetrySnmp, $v1DeniedTransport);
     sync_check(($v1DeniedResult['success'] ?? true) === false && ($v1DeniedResult['printer_log']['status'] ?? '') === 'glpi_date_unavailable', 'A denied V1 getFullSession must fail the PrinterLog result instead of claiming that history was written.');
     sync_check($v1DeniedSessionCount === 1 && count(array_filter($v1DeniedCalls, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/PrinterLog/'))) === 0, 'V1 must not retry a permanent 403 or write PrinterLog without an authoritative GLPI date.');
-    sync_check(count(array_filter($v1DeniedCalls, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Printer/\\d+$~', $call['url']) === 1)) === 0, 'V1 must not update Printer.last_pages_counter when getFullSession cannot provide an authoritative GLPI date.');
+    sync_check(count(array_filter($v1DeniedCalls, static function (array $call): bool {
+        if ($call['method'] !== 'PUT' || preg_match('~/Printer/\\d+$~', $call['url']) !== 1) return false;
+        $payload = json_decode((string) ($call['body'] ?? ''), true);
+        return array_key_exists('last_pages_counter', is_array($payload['input'] ?? null) ? $payload['input'] : []);
+    })) === 0, 'V1 must not update Printer.last_pages_counter when getFullSession cannot provide an authoritative GLPI date.');
 
     // A counter-only replacement is a protected no-op during the detection
     // day. It must still report success with a warning (not a failed sync).
