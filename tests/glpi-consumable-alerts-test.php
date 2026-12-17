@@ -243,9 +243,12 @@ $class4Result = array_values(array_filter(
     $result['results'],
     static fn (array $item): bool => ($item['consumable'] ?? '') === 'Waste Toner Container'
 ))[0] ?? [];
-alert_check(($class4Result['direction'] ?? '') === 'remaining', 'Class-4 alert direction must be remaining, not filled.');
 alert_check(($class4Result['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 alert must explicitly describe remaining free space rather than fill level.');
 alert_check((int) ($class4Result['threshold'] ?? 0) === 15, 'Class-4 receptacle threshold must use the configured 15% remaining value.');
+$wasteTicketContent = (string) ($ticketDescriptions[array_key_last($ticketDescriptions)] ?? '');
+alert_check(str_contains($wasteTicketContent, 'Espacio libre restante')
+    && str_contains($wasteTicketContent, 'reportado por SNMP: 15 %'),
+    'The class-4 ticket must name remaining free space and include its exact SNMP measurement.');
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(100), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'A 100%-free class-4 receptacle reading must rearm the alert.');
 alert_check($ticketCreates === 4, 'A healthy 100%-free receptacle must not create another ticket.');
