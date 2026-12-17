@@ -6810,7 +6810,7 @@ function app_glpi_process_consumable_alerts(
             // Verify even older ticket links that were marked successful by a
             // prior build based only on the POST status. Repair a missing relation
             // without duplicating it, then retain the recovered alert episode.
-            $ticketMissing = $unboundPreviousTicket;
+            $ticketMissing = false;
             if ($ticketId !== null) {
                 try {
                     $ticketRead = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
