@@ -81,6 +81,7 @@ $ticketCreates = 0;
 $ticketDescriptions = [];
 $ticketDescriptionsByName = [];
 $expectedTicketPercentage = 10;
+$expectedTicketThreshold = 15;
 $itemTicketCreates = 0;
 $itemTicketAttempts = 0;
 $itemTicketRelations = [];
@@ -89,7 +90,7 @@ $nextTicketId = 100;
 $linkShouldFail = false;
 $ticketShouldFail = false;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
@@ -343,6 +344,7 @@ $migration['up']($threshold100Db);
 $identityMigration['up']($threshold100Db);
 $assetBindingMigration['up']($threshold100Db);
 $expectedTicketPercentage = 100;
+$expectedTicketThreshold = 100;
 $before100 = $ticketCreates;
 $result100 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket; before=' . $before100 . ', after=' . $ticketCreates . ', result=' . json_encode($result100['results'] ?? null) . ', failures=' . (int) ($result100['failures'] ?? -1) . ', message=' . (string) ($result100['message'] ?? ''));
