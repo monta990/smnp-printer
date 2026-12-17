@@ -7493,6 +7493,10 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
             // this detection day, not a failed synchronization.
             $unchangedCount++;
             $checks[] = app_diag_check($counterCheckLabel, 'warning', $counterResult['reason']);
+        } elseif ($counter['value'] !== null && $glpiDate === null) {
+            $counterResult['status'] = 'date_unavailable';
+            $counterResult['reason'] = 'No se actualizó last_pages_counter porque GLPI no proporcionó una fecha autoritativa de sesión.';
+            $checks[] = app_diag_check($counterCheckLabel, 'warning', $counterResult['reason']);
         } elseif ($counter['value'] !== null) {
             $currentCounter = filter_var($printerData['last_pages_counter'] ?? null, FILTER_VALIDATE_INT);
             if ($currentCounter === false || $currentCounter === null || $currentCounter < 0) {
