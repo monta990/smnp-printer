@@ -5382,6 +5382,9 @@ function app_glpi_prepare_printer_identity_cycle(
             }
             if ($previous !== null) {
                 $active = $previous['identity']; $activeEvidence = $previous; $pending = $current; $pendingEvidence = $currentEvidence;
+                // Historical successful syncs can contain a local sync timestamp but no
+                // authoritative GLPI PrinterLog date (for example, consumable-only
+                // runs). Never derive GLPI calendar boundaries from PHP/IIS time.
                 $detectedDate = $firstCurrentDate ?? $glpiDate;
             }
         }
@@ -7946,7 +7949,10 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
         }
 
         $failureCount += $consumableAlertFailureCount;
-        $success = $failureCount === 0 && $catalogFailureCount === 0 && ($updatedCount + $unchangedCount) > 0;
+        $hasProtectedDeferral = in_array((string) ($counterResult['status'] ?? ''), ['replacement_deferred'], true)
+            || in_array((string) ($printerLogResult['status'] ?? ''), ['replacement_deferred'], true);
+        $success = $failureCount === 0 && $catalogFailureCount === 0
+            && (($updatedCount + $unchangedCount) > 0 || $hasProtectedDeferral);
         $title = $success
             ? ($updatedCount > 0 ? 'Sincronización con GLPI completada' : 'GLPI ya tiene los valores actuales')
             : ($updatedCount > 0 ? 'Sincronización parcial con GLPI' : 'No se completó la sincronización');
