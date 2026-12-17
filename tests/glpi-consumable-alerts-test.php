@@ -364,7 +364,14 @@ app_glpi_store_consumable_alert_state(
     null, false, 'creation_uncertain', 'Previous Ticket POST outcome was ambiguous',
     '2026-12-15 09:00:00', null, false, null
 );
-$db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 1');
+// Simulate the exact pre-migration row. The normal upsert intentionally
+// preserves a known ticket ID when passed null, so seed this legacy snapshot
+// directly instead of inheriting a ticket created by earlier test cases.
+$legacyReset = $db->prepare("UPDATE glpi_consumable_alert_state
+    SET glpi_printer_id = NULL, glpi_ticket_id = NULL, glpi_ticket_linked = 0,
+        status = 'creation_uncertain', last_error = 'Previous Ticket POST outcome was ambiguous'
+    WHERE printer_id = :printer_id AND consumable_key = :consumable_key");
+$legacyReset->execute([':printer_id' => 1, ':consumable_key' => $legacyKey]);
 $beforeLegacyTicket = $ticketCreates;
 $legacyResult = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $beforeLegacyTicket, 'An unbound legacy ambiguous creation marker must not create a duplicate GLPI ticket.');
