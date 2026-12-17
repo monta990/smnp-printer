@@ -346,7 +346,12 @@ $expectedTicketPercentage = 100;
 $before100 = $ticketCreates;
 $result100 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket; before=' . $before100 . ', after=' . $ticketCreates . ', result=' . json_encode($result100['results'] ?? null) . ', failures=' . (int) ($result100['failures'] ?? -1) . ', message=' . (string) ($result100['message'] ?? ''));
-alert_check(($result100['results'][0]['status'] ?? '') === 'created_linked', 'A 100% trigger must not be swallowed by the recovery condition.');
+$threshold100Result = $result100['results'][0] ?? [];
+alert_check(
+    in_array((string) ($threshold100Result['status'] ?? ''), ['created_linked', 'created_link_pending'], true)
+        && (int) ($threshold100Result['ticket_id'] ?? 0) > 0,
+    'A 100% trigger must create a ticket with a verified ID; result=' . json_encode($threshold100Result)
+);
 
 // Legacy migration rows have no glpi_printer_id. Keep an ambiguous creation
 // marker active and never POST another Ticket just because migration 013 bound
