@@ -947,7 +947,12 @@ try {
     $deferredSnmp = sync_snmp_result('NEW-COUNTER-SERIAL', 10, []);
     $deferredSnmp['device']['page_counters'] = ['total_pages' => 10];
     $deferredCalls = [];
-    $deferredTransport = sync_transport($deferredCalls, ['glpi_counter' => 320, 'glpi_currenttime' => '2026-12-03 10:00:00']);
+    $deferredTransport = sync_transport($deferredCalls, [
+        'glpi_counter' => 320,
+        'glpi_currenttime' => '2026-12-03 10:00:00',
+        'detail_serial' => 'NEW-COUNTER-SERIAL',
+        'search_rows' => ['55' => ['2' => '55', '5' => 'NEW-COUNTER-SERIAL']],
+    ]);
     $deferredResult = app_sync_glpi_printer($deferredConfig, $deferredSnmp, $deferredTransport, $deferredCounterDb);
     sync_check(($deferredResult['success'] ?? false) === true && ($deferredResult['counter']['status'] ?? '') === 'replacement_deferred', 'A counter-only printer replacement deferred to the next GLPI day must be a successful protected no-op.');
     sync_check(count(array_filter($deferredCalls, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Printer/55'))) === 0, 'A deferred counter-only replacement must not overwrite the previous asset counter on its detection day.');
