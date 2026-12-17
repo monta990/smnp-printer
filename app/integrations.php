@@ -6986,6 +6986,8 @@ function app_glpi_process_consumable_alerts(
                     'consumable' => $name,
                     'percentage' => (int) $percentage,
                     'threshold' => $supplyThreshold,
+                    'direction' => $percentageDirection,
+                    'percentage_label' => $percentageLabel,
                     'status' => $ticketLinked ? 'reused_existing_ticket' : 'existing_ticket_link_pending',
                     'ticket_id' => $ticketId,
                     'message' => 'Se reutilizó el ticket existente #' . $ticketId . ' para evitar duplicar solicitudes del mismo consumible.' . ($lastError !== '' ? ' ' . $lastError : ''),
