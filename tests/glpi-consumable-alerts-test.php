@@ -122,7 +122,7 @@ $transport = static function (string $url, string $method, array $headers = [], 
             );
         }
         alert_check(
-            str_contains((string) ($payload['input']['content'] ?? ''), 'Umbral de alerta: 15 %'),
+            str_contains((string) ($payload['input']['content'] ?? ''), 'Umbral de alerta: ' . $expectedTicketThreshold . ' %'),
             'Ticket description must report the configured alert threshold separately from the measured percentage.'
         );
         $id = $nextTicketId++;
