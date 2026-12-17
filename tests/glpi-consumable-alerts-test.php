@@ -166,7 +166,7 @@ $linkShouldFail = true;
 $printerTwo = ['id' => 2, 'name' => 'Printer Two', 'ip_address' => '10.10.1.21'];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 2, 'Second printer should create one separate ticket.');
-alert_check($itemTicketAttempts === 2, 'The first Item_Ticket attempt for printer two should be made once.');
+alert_check($itemTicketAttempts === 2, 'The first Item_Ticket attempt for printer two should be made once; attempts=' . $itemTicketAttempts . ', result=' . json_encode($result['results'][0] ?? null) . ', requests=' . json_encode($requestLog));
 alert_check(($result['results'][0]['status'] ?? '') === 'created_link_pending', 'A failed Item_Ticket must be reported as pending.');
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(9), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
