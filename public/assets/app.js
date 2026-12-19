@@ -1486,6 +1486,17 @@
       else if (typeof mediaQuery.addListener === 'function') mediaQuery.addListener(onSystemThemeChange);
     }
 
+    document.querySelectorAll('[data-printer-ticket-toggle]').forEach(function (form) {
+      var checkbox = form.querySelector('input[type="checkbox"][name="enabled"]');
+      if (!checkbox) return;
+      checkbox.addEventListener('change', function () {
+        var label = checkbox.closest('label');
+        var text = label ? label.querySelector('span') : null;
+        if (text) text.textContent = checkbox.checked ? 'Activado' : 'Desactivado';
+        form.submit();
+      });
+    });
+
     initSnmpProfileEditor();
     initDiagnostics();
   });

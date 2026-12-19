@@ -708,6 +708,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         app_redirect('index.php');
     }
 
+    if ($action === 'set_consumable_tickets') {
+        $id = filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $enabledValue = (string) ($_POST['enabled'] ?? '0');
+        if ($id === false || $id === null || !in_array($enabledValue, ['0', '1'], true)) {
+            app_flash('error', 'La preferencia de tickets por consumibles no es válida.');
+        } else {
+            $statement = $db->prepare(<<<'SQL'
+                UPDATE printers
+                SET consumable_tickets_enabled = :enabled, updated_at = :updated_at
+                WHERE id = :id
+            SQL);
+            $statement->execute([
+                ':enabled' => (int) $enabledValue,
+                ':updated_at' => gmdate('Y-m-d H:i:s'),
+                ':id' => $id,
+            ]);
+            app_flash($statement->rowCount() > 0 ? 'success' : 'warning',
+                $enabledValue === '1'
+                    ? 'Tickets automáticos por consumibles activados para la impresora.'
+                    : 'Tickets automáticos por consumibles desactivados para la impresora.');
+        }
+        app_redirect('index.php');
+    }
+
     if ($action === 'toggle_printer') {
         $id = filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($id !== false && $id !== null) {
@@ -1012,13 +1036,25 @@ function render_dashboard(PDO $db, array $printers, ?array $editing, string $sea
             <?php else: ?>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>Impresora</th><th>Dirección IP</th><th>Estado</th><th class="actions-heading">Acciones</th></tr></thead>
+                  <thead><tr><th>Impresora</th><th>Dirección IP</th><th>Estado</th><th>Tickets por consumibles</th><th class="actions-heading">Acciones</th></tr></thead>
                   <tbody>
                     <?php foreach ($printers as $printer): ?>
                       <tr>
                         <td><strong><?= app_h($printer['name']) ?></strong><?php if (!empty($printer['location'])): ?><small class="cell-subtitle"><?= app_h($printer['location']) ?></small><?php endif; ?></td>
                         <td><code><?= app_h($printer['ip_address']) ?></code><?php if (!empty($printer['snmp_profile_name'])): ?><small class="cell-subtitle">Perfil: <?= app_h($printer['snmp_profile_name']) ?> · v<?= app_h($printer['snmp_profile_version']) ?></small><?php else: ?><small class="cell-subtitle warning-text">Sin perfil SNMP</small><?php endif; ?></td>
                         <td><span class="status <?= (int) $printer['enabled'] === 1 ? 'active' : 'inactive' ?>"><?= (int) $printer['enabled'] === 1 ? 'Activa' : 'Deshabilitada' ?></span></td>
+                        <td>
+                          <form method="post" action="index.php" class="inline-form printer-ticket-toggle-form" data-printer-ticket-toggle>
+                            <input type="hidden" name="_csrf" value="<?= app_h($token) ?>">
+                            <input type="hidden" name="action" value="set_consumable_tickets">
+                            <input type="hidden" name="id" value="<?= (int) $printer['id'] ?>">
+                            <input type="hidden" name="enabled" value="0">
+                            <label class="check-row printer-ticket-toggle">
+                              <input type="checkbox" name="enabled" value="1" <?= !isset($printer['consumable_tickets_enabled']) || (int) $printer['consumable_tickets_enabled'] === 1 ? 'checked' : '' ?> aria-label="Crear tickets automáticos por consumibles bajos para <?= app_h($printer['name']) ?>">
+                              <span><?= !isset($printer['consumable_tickets_enabled']) || (int) $printer['consumable_tickets_enabled'] === 1 ? 'Activado' : 'Desactivado' ?></span>
+                            </label>
+                          </form>
+                        </td>
                         <td class="row-actions">
                           <a class="button small ghost" href="index.php?edit=<?= (int) $printer['id'] ?>#printer-form"><?= ui_icon('pencil') ?>Editar</a>
                           <button class="button small secondary" type="button" data-open-diagnostics="snmp" data-printer-id="<?= (int) $printer['id'] ?>" <?= app_printer_is_enabled($printer) ? '' : 'disabled title="Activa la impresora para ejecutar una prueba SNMP."' ?>><?= ui_icon('activity') ?>Probar SNMP</button>
