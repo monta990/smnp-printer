@@ -2,7 +2,15 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.60:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.61:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.61 - 2026-12-19
+
+- Se añadió una casilla independiente en el listado principal para habilitar o deshabilitar la creación automática de tickets por consumibles en cada impresora. La opción está activada por defecto para impresoras existentes y nuevas.
+- La preferencia se almacena en SQLite mediante la migración 014. El cambio solo controla la creación de nuevos tickets: SNMP, contador, PrinterLog, niveles de consumibles y el seguimiento local de recuperación continúan funcionando aunque la casilla esté desactivada. Si se reactiva mientras el consumible continúa bajo el umbral, se puede crear el ticket del episodio vigente.
+- La sincronización manual, global y programada utiliza la misma preferencia por impresora. Se vuelve a consultar en SQLite al comenzar cada impresora, de modo que los cambios realizados durante una ejecución por lotes se aplican a los equipos que aún están pendientes. No se modifican ni eliminan tickets creados anteriormente.
+- Al iniciar un nuevo episodio de consumible bajo, se limpia la referencia local a un ticket previo que GLPI ya reporta como resuelto o cerrado. Esto evita que un ticket terminal quede reutilizado o bloquee la creación del ticket del nuevo episodio.
+- Versión de aplicación: 1.1.61; esquema SQLite: 14.
 
 ## 1.1.60 - 2026-12-16
 

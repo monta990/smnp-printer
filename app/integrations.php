@@ -6536,12 +6536,12 @@ function app_glpi_store_consumable_alert_state(
             threshold = excluded.threshold,
             is_low = excluded.is_low,
             glpi_ticket_id = CASE
-                WHEN :clear_ticket_id = 1 THEN NULL
+                WHEN CAST(:clear_ticket_id AS INTEGER) = 1 THEN NULL
                 WHEN excluded.glpi_ticket_id IS NOT NULL THEN excluded.glpi_ticket_id
                 ELSE glpi_consumable_alert_state.glpi_ticket_id
             END,
             glpi_ticket_linked = CASE
-                WHEN :clear_ticket_linked = 1 THEN 0
+                WHEN CAST(:clear_ticket_linked AS INTEGER) = 1 THEN 0
                 WHEN excluded.glpi_ticket_id IS NOT NULL THEN excluded.glpi_ticket_linked
                 ELSE glpi_consumable_alert_state.glpi_ticket_linked
             END,
@@ -6674,6 +6674,11 @@ function app_glpi_process_consumable_alerts(
         return ['enabled' => false, 'results' => [], 'failures' => 0, 'writes' => [], 'message' => 'Alertas automáticas de consumibles desactivadas.'];
     }
 
+    // Missing values are treated as enabled for compatibility with older callers.
+    // Disabled printers still update their local alert/recovery state and telemetry;
+    // only a new Ticket POST is suppressed.
+    $ticketsEnabled = (int) ($sourcePrinter['consumable_tickets_enabled'] ?? 1) === 1;
+
     if ($localPrinterId < 1 || $glpiPrinterId < 1) {
         return ['enabled' => true, 'results' => [], 'failures' => 1, 'writes' => [], 'message' => 'No se pudo identificar de forma segura la impresora local y su activo GLPI; no se creó ningún ticket.'];
     }
@@ -6694,10 +6699,39 @@ function app_glpi_process_consumable_alerts(
     $measurableCount = 0;
     $receptacleCount = 0;
     $now = gmdate('Y-m-d H:i:s');
-    $persistAlertState = static function (...$arguments) use ($glpiPrinterId): void {
-        if (count($arguments) === 13) $arguments[] = false;
-        if (count($arguments) === 14) $arguments[] = $glpiPrinterId;
-        app_glpi_store_consumable_alert_state(...$arguments);
+    $persistAlertState = static function (
+        PDO $database,
+        int $printerId,
+        string $consumableKey,
+        string $consumableName,
+        int $percentage,
+        int $threshold,
+        bool $isLow,
+        ?int $ticketId,
+        bool $ticketLinked,
+        string $status,
+        string $lastError,
+        string $triggeredAt,
+        ?string $recoveredAt,
+        bool $clearTicket = false
+    ) use ($glpiPrinterId): void {
+        app_glpi_store_consumable_alert_state(
+            $database,
+            $printerId,
+            $consumableKey,
+            $consumableName,
+            $percentage,
+            $threshold,
+            $isLow,
+            $ticketId,
+            $ticketLinked,
+            $status,
+            $lastError,
+            $triggeredAt,
+            $recoveredAt,
+            $clearTicket,
+            $glpiPrinterId
+        );
     };
 
     foreach ($supplies as $supply) {
@@ -6802,6 +6836,10 @@ function app_glpi_process_consumable_alerts(
             $legacyUnbound = false;
         }
 
+        // Track explicit invalidation as soon as GLPI confirms a terminal prior ticket.
+        // This flag is carried to either the disabled-state write or the new creating marker.
+        $clearPreviousTicket = false;
+
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
@@ -6882,9 +6920,32 @@ function app_glpi_process_consumable_alerts(
             continue;
         }
 
+        // Check any previous ticket before deciding whether this reading belongs
+        // to an already-low episode. A terminal ticket must not be reused even if
+        // an older alert row still says is_low=1 after a recovery/re-arm sequence.
+        $terminalTicketStatus = null;
+        $shouldVerifyPreviousTicket = $ticketId !== null && (
+            !$wasLow || in_array($status, ['recovered', 'recovered_link_pending', 'recovered_ticket_missing', 'ticket_creation_disabled'], true)
+        );
+        if ($shouldVerifyPreviousTicket) {
+            try {
+                $terminalTicketStatus = app_glpi_consumable_ticket_is_terminal($request, $base, $headers, $ticketId);
+            } catch (Throwable $exception) {
+                $lastError = 'No se pudo consultar el estado del ticket anterior: ' . $exception->getMessage();
+            }
+            if ($terminalTicketStatus === true) {
+                $ticketId = null;
+                $ticketLinked = false;
+                $clearPreviousTicket = true;
+                $wasLow = false;
+                $triggeredAt = $now;
+                $recoveredAt = null;
+            }
+        }
+
         // The supply is at/below threshold. Reuse the current episode when active.
         if ($wasLow) {
-            if ($ticketId === null) {
+            if ($ticketId === null && $status !== 'ticket_creation_disabled') {
                 $lastError = (string) ($existing['last_error'] ?? 'El episodio quedó registrado sin un ID de ticket verificable.');
                 $failures++;
                 $results[] = [
@@ -6904,68 +6965,34 @@ function app_glpi_process_consumable_alerts(
                 continue;
             }
 
-            // The ticket was created but its Item_Ticket relation may have
-            // failed. Retry only the relation; never POST a second Ticket.
-            if (!$ticketLinked) {
-                try {
-                    $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
-                    if ($link['success']) {
-                        $ticketLinked = true;
-                        $lastError = '';
-                        if (!empty($link['created'])) {
-                            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
-                        }
-                    } else {
-                        $lastError = $link['message'];
-                        $failures++;
-                    }
-                } catch (Throwable $exception) {
-                    $lastError = $exception->getMessage();
-                    $failures++;
-                }
-            }
-            $persistAlertState(
-                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                true, $ticketId, $ticketLinked, $ticketLinked ? 'created_linked' : 'link_failed', $lastError, $triggeredAt, null
-            );
-            $results[] = [
-                'consumable' => $name,
-                'percentage' => (int) $percentage,
-                'threshold' => $supplyThreshold,
-                'direction' => $percentageDirection,
-                'percentage_label' => $percentageLabel,
-                'status' => $ticketLinked ? 'already_created_linked' : 'created_link_pending',
-                'ticket_id' => $ticketId,
-                'message' => 'Se conserva el ticket #' . $ticketId . ' del episodio actual; no se creó otro.' . ($ticketLinked ? ' La impresora está relacionada.' : ' La relación con la impresora sigue pendiente: ' . $lastError),
-            ];
-            continue;
-        } elseif ($ticketId !== null) {
-            // The consumable was replaced and dropped again. Do not create a new
-            // ticket while the previous one is still open; reuse it conservatively.
-            try {
-                $terminal = app_glpi_consumable_ticket_is_terminal($request, $base, $headers, $ticketId);
-            } catch (Throwable $exception) {
-                $terminal = null;
-                $lastError = 'No se pudo consultar el estado del ticket anterior: ' . $exception->getMessage();
-            }
-            if ($terminal === true) {
-                $ticketId = null;
-                $ticketLinked = false;
-                $triggeredAt = $now;
-                $recoveredAt = null;
-            } else {
-                if ($terminal === null && $lastError === '') {
-                    $lastError = 'GLPI no confirmó si el ticket anterior está resuelto/cerrado; se reutilizó para evitar duplicados.';
-                }
+            if ($ticketId === null && !$ticketsEnabled) {
+                $message = 'El consumible sigue por debajo del umbral, pero la creación de tickets está desactivada para esta impresora.';
                 $persistAlertState(
                     $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                    true, $ticketId, $ticketLinked, 'reused_existing_ticket', $lastError, $triggeredAt, null
+                    true, null, false, 'ticket_creation_disabled', '', $triggeredAt, $recoveredAt
                 );
+                $results[] = [
+                    'consumable' => $name,
+                    'percentage' => (int) $percentage,
+                    'threshold' => $supplyThreshold,
+                    'direction' => $percentageDirection,
+                    'percentage_label' => $percentageLabel,
+                    'status' => 'ticket_creation_disabled',
+                    'ticket_id' => null,
+                    'message' => $message,
+                ];
+                continue;
+            }
+
+            if ($ticketId !== null) {
+                // The ticket was created but its Item_Ticket relation may have
+                // failed. Retry only the relation; never POST a second Ticket.
                 if (!$ticketLinked) {
                     try {
                         $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
                         if ($link['success']) {
                             $ticketLinked = true;
+                            $lastError = '';
                             if (!empty($link['created'])) {
                                 $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
                             }
@@ -6977,32 +7004,100 @@ function app_glpi_process_consumable_alerts(
                         $lastError = $exception->getMessage();
                         $failures++;
                     }
-                    $persistAlertState(
-                        $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                        true, $ticketId, $ticketLinked, $ticketLinked ? 'linked_existing_ticket' : 'link_failed', $lastError, $triggeredAt, null
-                    );
                 }
+                $persistAlertState(
+                    $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                    true, $ticketId, $ticketLinked, $ticketLinked ? 'created_linked' : 'link_failed', $lastError, $triggeredAt, null
+                );
                 $results[] = [
                     'consumable' => $name,
                     'percentage' => (int) $percentage,
                     'threshold' => $supplyThreshold,
                     'direction' => $percentageDirection,
                     'percentage_label' => $percentageLabel,
-                    'status' => $ticketLinked ? 'reused_existing_ticket' : 'existing_ticket_link_pending',
+                    'status' => $ticketLinked ? 'already_created_linked' : 'created_link_pending',
                     'ticket_id' => $ticketId,
-                    'message' => 'Se reutilizó el ticket existente #' . $ticketId . ' para evitar duplicar solicitudes del mismo consumible.' . ($lastError !== '' ? ' ' . $lastError : ''),
+                    'message' => 'Se conserva el ticket #' . $ticketId . ' del episodio actual; no se creó otro.' . ($ticketLinked ? ' La impresora está relacionada.' : ' La relación con la impresora sigue pendiente: ' . $lastError),
                 ];
                 continue;
             }
+            // A previously disabled episode may create a ticket when the operator
+            // re-enables the option and the consumable is still below threshold.
+        } elseif ($ticketId !== null) {
+            // The consumable was replaced and dropped again. Do not create a new
+            // ticket while the previous ticket remains open; reuse it conservatively.
+            if ($terminalTicketStatus === null && $lastError === '') {
+                $lastError = 'GLPI no confirmó si el ticket anterior está resuelto/cerrado; se reutilizó para evitar duplicados.';
+            }
+            $persistAlertState(
+                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                true, $ticketId, $ticketLinked, 'reused_existing_ticket', $lastError, $triggeredAt, null
+            );
+            if (!$ticketLinked) {
+                try {
+                    $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                    if ($link['success']) {
+                        $ticketLinked = true;
+                        if (!empty($link['created'])) {
+                            $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket', 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
+                        }
+                    } else {
+                        $lastError = $link['message'];
+                        $failures++;
+                    }
+                } catch (Throwable $exception) {
+                    $lastError = $exception->getMessage();
+                    $failures++;
+                }
+                $persistAlertState(
+                    $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                    true, $ticketId, $ticketLinked, $ticketLinked ? 'linked_existing_ticket' : 'link_failed', $lastError, $triggeredAt, null
+                );
+            }
+            $results[] = [
+                'consumable' => $name,
+                'percentage' => (int) $percentage,
+                'threshold' => $supplyThreshold,
+                'direction' => $percentageDirection,
+                'percentage_label' => $percentageLabel,
+                'status' => $ticketLinked ? 'reused_existing_ticket' : 'existing_ticket_link_pending',
+                'ticket_id' => $ticketId,
+                'message' => 'Se reutilizó el ticket existente #' . $ticketId . ' para evitar duplicar solicitudes del mismo consumible.' . ($lastError !== '' ? ' ' . $lastError : ''),
+            ];
+            continue;
         } else {
             $triggeredAt = $now;
         }
 
-        // Persist a creating marker before the external POST. If the IIS worker
-        // stops after GLPI creates the ticket, a later poll must not create a duplicate.
-        $clearPreviousTicket = ($knownAssetMismatch ?? false) || (is_array($existing)
+        // Calculate this only after the previous-ticket branch has had a chance
+        // to invalidate a terminal ticket. This clears its ID from both the
+        // disabled-episode state and the enabled creating marker for the new episode.
+        $clearPreviousTicket = $clearPreviousTicket || ($knownAssetMismatch ?? false) || (is_array($existing)
             && (int) ($existing['glpi_ticket_id'] ?? 0) > 0
             && $ticketId === null);
+
+        if (!$ticketsEnabled) {
+            $message = 'Consumible por debajo del umbral (' . $percentage . ' %), pero la creación automática de tickets está desactivada para esta impresora.';
+            $persistAlertState(
+                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                true, null, false, 'ticket_creation_disabled', '', $triggeredAt, null,
+                $clearPreviousTicket
+            );
+            $results[] = [
+                'consumable' => $name,
+                'percentage' => (int) $percentage,
+                'threshold' => $supplyThreshold,
+                'direction' => $percentageDirection,
+                'percentage_label' => $percentageLabel,
+                'status' => 'ticket_creation_disabled',
+                'ticket_id' => null,
+                'message' => $message,
+            ];
+            continue;
+        }
+
+        // Persist a creating marker before the external POST. If the IIS worker
+        // stops after GLPI creates the ticket, a later poll must not create a duplicate.
         $persistAlertState(
             $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
             true, null, false, 'creating', '', $triggeredAt, null, $clearPreviousTicket
@@ -8972,6 +9067,37 @@ function app_glpi_process_unreachable_alert(PDO $db, array $config, array $local
     ];
 }
 
+/**
+ * Read the current per-printer ticket preference, not the batch-start snapshot.
+ * The fallback keeps older callers/tests compatible with schemas predating migration 014.
+ */
+function app_printer_consumable_ticket_preference(PDO $db, int $printerId, array $fallbackPrinter = []): int
+{
+    $columns = $db->query('PRAGMA table_info(printers)')->fetchAll(PDO::FETCH_ASSOC);
+    $hasPreferenceColumn = false;
+    foreach ($columns as $column) {
+        if ((string) ($column['name'] ?? '') === 'consumable_tickets_enabled') {
+            $hasPreferenceColumn = true;
+            break;
+        }
+    }
+
+    if (!$hasPreferenceColumn) {
+        return (int) ($fallbackPrinter['consumable_tickets_enabled'] ?? 1) === 1 ? 1 : 0;
+    }
+
+    $statement = $db->prepare('SELECT consumable_tickets_enabled FROM printers WHERE id = :id LIMIT 1');
+    $statement->execute([':id' => $printerId]);
+    $preference = $statement->fetchColumn();
+
+    // A printer removed after the batch snapshot must never create a new ticket.
+    if ($preference === false) {
+        return 0;
+    }
+
+    return (int) $preference === 1 ? 1 : 0;
+}
+
 function app_sync_registered_printer(PDO $db, array $printer, string $trigger = 'manual', bool $syncLockAlreadyHeld = false, ?array $syncConfigOverride = null): array
 {
     $printerId = (int) ($printer['id'] ?? 0);
@@ -8985,6 +9111,12 @@ function app_sync_registered_printer(PDO $db, array $printer, string $trigger = 
     }
 
     try {
+        // Bulk and scheduled jobs keep a stable list of targets, but refresh the
+        // ticket preference after acquiring the per-printer lock and immediately
+        // before diagnostics. Changes made while a batch is running apply to
+        // printers that have not started yet, including runners that waited for the lock.
+        $printer['consumable_tickets_enabled'] = app_printer_consumable_ticket_preference($db, $printerId, $printer);
+
         $profileId = isset($printer['snmp_profile_id']) && (int) $printer['snmp_profile_id'] > 0
             ? (int) $printer['snmp_profile_id']
             : null;
@@ -9011,6 +9143,7 @@ function app_sync_registered_printer(PDO $db, array $printer, string $trigger = 
                     'name' => (string) ($printer['name'] ?? ''),
                     'ip_address' => (string) ($printer['ip_address'] ?? ''),
                     'location' => (string) ($printer['location'] ?? ''),
+                    'consumable_tickets_enabled' => (int) ($printer['consumable_tickets_enabled'] ?? 1),
                 ];
                 $result = app_sync_glpi_printer($syncConfig, $snmp, null, $db);
                 $result['checks'] = array_merge($snmp['checks'] ?? [], $result['checks'] ?? []);

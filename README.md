@@ -125,6 +125,8 @@ Las automatizaciones son opcionales y están desactivadas por defecto. Se evalú
 - Umbral predeterminado: 15% de vida restante; configurable entre 1% y 100%.
 - Para depósitos cuyo valor indica porcentaje de llenado, el umbral se invierte. Con el valor predeterminado, la alerta se activa al alcanzar 85% de llenado.
 - Se evita generar tickets repetidos para el mismo episodio. La alerta se rearma cuando el consumible se recupera.
+- Cada impresora tiene en el listado principal una casilla independiente para permitir o impedir la creación automática de tickets por consumibles. Está activada por defecto, incluidas las impresoras ya registradas al actualizar la aplicación.
+- Desactivar la casilla no detiene SNMP ni la sincronización de contador, PrinterLog o niveles de consumibles en GLPI. El sistema sigue registrando el estado del consumible y su recuperación, pero no crea nuevos tickets para esa impresora. Si se vuelve a activar mientras el consumible continúa bajo el umbral, se puede generar el ticket del episodio vigente. La preferencia se vuelve a leer desde SQLite al comenzar cada impresora, por lo que un cambio durante una sincronización global o programada se respeta en las impresoras que aún no inician.
 - Si una asociación falla después de crear el ticket, se puede reintentar el vínculo sin crear otro ticket.
 
 **Alertas de impresoras sin respuesta SNMP**
