@@ -276,7 +276,7 @@ $ticketPutShouldFail = true;
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 $pendingState = app_glpi_consumable_alert_state($db, 2, $recoveredKey);
-alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_close_pending', 'A rejected close must be reported as pending.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_close_pending', 'A rejected close must be reported as pending; result=' . json_encode($result, JSON_UNESCAPED_SLASHES) . '; state=' . json_encode($pendingState, JSON_UNESCAPED_SLASHES) . '; calls=' . json_encode($requestLog, JSON_UNESCAPED_SLASHES));
 alert_check(is_array($pendingState) && ($pendingState['status'] ?? '') === 'recovered_ticket_close_pending', 'A rejected close must persist the retryable pending state.');
 alert_check((int) ($result['failures'] ?? 0) === 1, 'A failed close due on the recovery transition must count as a failure.');
 $requestLog = [];
