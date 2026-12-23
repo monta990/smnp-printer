@@ -23,6 +23,8 @@ alert_check(is_array($migrationDefinition) && isset($migrationDefinition['id'], 
 alert_check(is_string($integrationSource) && !str_contains($integrationSource, "(\$config['api_mode'] ?? 'legacy_v1') !== 'legacy_v1'"), 'V1 ticket creation must not depend on a selectable API mode.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "\$base . '/Ticket/'") && str_contains($integrationSource, "\$base . '/Item_Ticket/'"), 'Tickets and asset relations must use native REST V1 resources.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "'itemtype' => 'Printer'"), 'Ticket relation must target the native Printer asset type.');
+alert_check(is_string($integrationSource) && str_contains($integrationSource, 'ITILFollowup/') && str_contains($integrationSource, "'is_private' => 0"), 'Consumable recovery must add a public native GLPI ticket follow-up before closing.');
+alert_check(is_string($integrationSource) && str_contains($integrationSource, 'SMNP-RECOVERY-') && str_contains($integrationSource, 'verified_by_readback'), 'Consumable follow-ups must use a stable idempotency reference and read-back verification.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "app_snmp_supply_percentage_semantics"), 'Supply percentage direction must be resolved with model-specific SNMP semantics.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "remaining_space"), 'Canon MF1538C II waste-toner free space must be represented separately from receptacle fill.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'exclusivamente GLPI REST API V1'), 'Settings must display the REST V1-only integration.');
@@ -44,7 +46,7 @@ $db = new PDO('sqlite::memory:', null, null, [
 ]);
 $db->exec('PRAGMA foreign_keys = ON');
 $db->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
-$db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II'), (6, 'Printer Six')");
+$db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II'), (6, 'Printer Six'), (7, 'Printer Seven')");
 $db->exec(<<<'SQL'
     CREATE TABLE glpi_sync_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,9 +102,42 @@ $ticketPutShouldFail = false;
 $ticketPutAfterStatus = null;
 $ticketPutThrowsAfterApply = false;
 $ticketStatusAfterRelationRead = null;
+$ticketFollowups = [];
+$nextFollowupId = 900;
+$followupShouldFail = false;
+$followupCommitWithError = false;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$ticketPutShouldFail, &$ticketPutAfterStatus, &$ticketPutThrowsAfterApply, &$ticketStatusAfterRelationRead, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$ticketPutShouldFail, &$ticketPutAfterStatus, &$ticketPutThrowsAfterApply, &$ticketStatusAfterRelationRead, &$ticketFollowups, &$nextFollowupId, &$followupShouldFail, &$followupCommitWithError, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
+    if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/ITILFollowup/~', $url, $followupMatch) === 1) {
+        $followupTicketId = (int) $followupMatch[1];
+        $rows = array_values(array_filter($ticketFollowups, static fn (array $row): bool => (int) ($row['items_id'] ?? 0) === $followupTicketId && ($row['itemtype'] ?? '') === 'Ticket'));
+        $json = ['totalcount' => count($rows), 'data' => $rows];
+        return ['status' => 200, 'body' => json_encode($json), 'json' => $json];
+    }
+    if ($method === 'POST' && str_ends_with($url, '/ITILFollowup/')) {
+        $payload = json_decode((string) $body, true);
+        $input = $payload['input'] ?? [];
+        alert_check(($input['itemtype'] ?? '') === 'Ticket', 'Follow-up must use the native Ticket itemtype.');
+        $followupTicketId = (int) ($input['items_id'] ?? 0);
+        alert_check($followupTicketId > 0, 'Follow-up must target a valid ticket ID.');
+        alert_check((int) ($input['is_private'] ?? 1) === 0, 'Consumable recovery follow-up must be public.');
+        alert_check((int) ($input['requesttypes_id'] ?? 0) === 1, 'Follow-up must include a valid request type.');
+        $content = (string) ($input['content'] ?? '');
+        alert_check(str_contains($content, 'Consumible instalado: <strong>'), 'Follow-up must identify the installed consumable.');
+        alert_check(str_contains($content, 'Porcentaje actual reportado por SNMP: <strong>'), 'Follow-up must include the current measured consumable percentage.');
+        if ($followupShouldFail) {
+            $followupShouldFail = false;
+            return ['status' => 403, 'body' => '{"message":"Forbidden"}', 'json' => ['message' => 'Forbidden']];
+        }
+        $followupId = $nextFollowupId++;
+        $ticketFollowups[] = ['id' => $followupId, 'items_id' => $followupTicketId, 'itemtype' => 'Ticket', 'content' => $content, 'is_private' => 0];
+        if ($followupCommitWithError) {
+            $followupCommitWithError = false;
+            return ['status' => 500, 'body' => '{"message":"Simulated ambiguous response"}', 'json' => ['message' => 'Simulated ambiguous response']];
+        }
+        return ['status' => 201, 'body' => json_encode(['id' => $followupId]), 'json' => ['id' => $followupId]];
+    }
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
         $rows = array_values(array_filter($itemTicketRelations, static fn (array $row): bool => (int) ($row['tickets_id'] ?? 0) === $ticketId));
@@ -230,6 +265,13 @@ $row = app_glpi_consumable_alert_state($db, 1, app_glpi_consumable_alert_key($su
 alert_check(is_array($row) && (int) $row['is_low'] === 0, 'Recovery above hysteresis should rearm the alert.');
 $closeCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
 alert_check(count($closeCalls) === 1, 'Recovering the tracked consumable must close exactly its associated GLPI ticket.');
+$followupPostCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/ITILFollowup/')));
+alert_check(count($followupPostCalls) === 1, 'The recovery flow must add one follow-up before closing the ticket.');
+$followupCallIndex = array_search($followupPostCalls[0], $requestLog, true);
+$closeCallIndex = array_search($closeCalls[0], $requestLog, true);
+alert_check(is_int($followupCallIndex) && is_int($closeCallIndex) && $followupCallIndex < $closeCallIndex, 'The public installation follow-up must be posted before the ticket close PUT.');
+$savedFollowups = array_values(array_filter($ticketFollowups, static fn (array $row): bool => (int) ($row['items_id'] ?? 0) === 100));
+alert_check(count($savedFollowups) === 1 && str_contains($savedFollowups[0]['content'], 'Black Toner Cartridge') && str_contains($savedFollowups[0]['content'], '<strong>30 %</strong>'), 'The public follow-up must record the installed consumable and the measured current percentage.');
 $closeWrite = array_values(array_filter(
     $result['writes'] ?? [],
     static fn (array $write): bool => ($write['method'] ?? '') === 'PUT'
@@ -249,6 +291,8 @@ $repeatCloseCalls = array_values(array_filter($requestLog, static fn (array $cal
 $repeatTicketReads = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'GET' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
 alert_check($repeatCloseCalls === [], 'A reopened ticket must not be closed again on a later healthy sync.');
 alert_check($repeatTicketReads === [], 'A previously recovered episode must not query or modify its ticket on every healthy sync.');
+$repeatFollowupPosts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/ITILFollowup/')));
+alert_check($repeatFollowupPosts === [] && count($savedFollowups) === 1, 'A finalized recovery must not add a duplicate follow-up on later healthy syncs.');
 
 // Real production case (2026-12-23): Canon imageFORCE 1643/P, T06 Black
 // at 99% with an old "recovered" row and native GLPI ticket #1597 still open.
@@ -809,6 +853,32 @@ alert_check(is_array($retryState) && (int) $retryState['is_low'] === 0, 'A defin
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerFour, 4, 58, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check(($result['results'][0]['status'] ?? '') === 'created_linked', 'A later sync must retry and create the ticket after the rejection is cleared.');
 alert_check($ticketCreates === $ticketsBeforeRetryScenario + 1, 'The retry must create exactly one successful ticket after the separate class test.');
+
+// A failed follow-up keeps the ticket open. A later retry writes the note,
+// verifies it and only then closes the original ticket, without duplicating it.
+$printerSeven = ['id' => 7, 'name' => 'Printer Seven', 'ip_address' => '10.10.1.27'];
+$expectedTicketPercentage = 10;
+$expectedTicketThreshold = 15;
+$beforeFollowupRetryCreates = $ticketCreates;
+$followupRetryTicketId = $nextTicketId;
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerSeven, 7, 61, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check($ticketCreates === $beforeFollowupRetryCreates + 1, 'The follow-up retry scenario must create one normal low-consumable ticket.');
+$followupShouldFail = true;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerSeven, 7, 61, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$pendingFollowupState = app_glpi_consumable_alert_state($db, 7, app_glpi_consumable_alert_key($supply(10)[0]));
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_followup_pending' && is_array($pendingFollowupState) && ($pendingFollowupState['status'] ?? '') === 'recovered_ticket_followup_pending', 'A rejected follow-up must persist a visible pending state.');
+$failedFollowupCloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $followupRetryTicketId)));
+alert_check($failedFollowupCloseCalls === [] && $ticketStatus === 2, 'A ticket must remain open when the installation follow-up cannot be stored and verified.');
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerSeven, 7, 61, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$retryFollowupPuts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $followupRetryTicketId)));
+$retryFollowupPosts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/ITILFollowup/')));
+$printerSevenFollowups = array_values(array_filter($ticketFollowups, static fn (array $row): bool => (int) ($row['items_id'] ?? 0) === $followupRetryTicketId));
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed' && count($retryFollowupPuts) === 1 && count($retryFollowupPosts) === 1 && count($printerSevenFollowups) === 1, 'A retry must create the missing follow-up exactly once and then close the previously open ticket.');
+$retryFollowupIndex = array_search($retryFollowupPosts[0], $requestLog, true);
+$retryCloseIndex = array_search($retryFollowupPuts[0], $requestLog, true);
+alert_check(is_int($retryFollowupIndex) && is_int($retryCloseIndex) && $retryFollowupIndex < $retryCloseIndex, 'The retry must preserve follow-up-before-close ordering.');
 
 // The activation and recovery thresholds are independently adjustable in settings.
 $customThresholdConfig = $config;
