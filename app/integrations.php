@@ -290,7 +290,7 @@ function app_glpi_migrate_v1_settings(PDO $db): string
 function app_integration_config(PDO $db): array
 {
     $legacyApiBase = app_glpi_migrate_v1_settings($db);
-    $consumableAlertThreshold = max(1, min(100, (int) app_setting_get($db, 'glpi_consumable_alert_threshold', '15')));
+    $consumableAlertThreshold = max(1, min(99, (int) app_setting_get($db, 'glpi_consumable_alert_threshold', '15')));
     $defaultRecoveryThreshold = min(100, max($consumableAlertThreshold + 10, 25));
     $consumableAlertRecoveryThreshold = (int) app_setting_get(
         $db,
@@ -298,8 +298,7 @@ function app_integration_config(PDO $db): array
         (string) $defaultRecoveryThreshold
     );
     if ($consumableAlertRecoveryThreshold < 1 || $consumableAlertRecoveryThreshold > 100
-        || ($consumableAlertThreshold < 100 && $consumableAlertRecoveryThreshold <= $consumableAlertThreshold)
-        || ($consumableAlertThreshold === 100 && $consumableAlertRecoveryThreshold !== 100)) {
+        || $consumableAlertRecoveryThreshold <= $consumableAlertThreshold) {
         $consumableAlertRecoveryThreshold = $defaultRecoveryThreshold;
     }
 
@@ -6794,7 +6793,7 @@ function app_glpi_process_consumable_alerts(
     }
 
     $threshold = filter_var($config['consumable_alert_threshold'] ?? 15, FILTER_VALIDATE_INT);
-    if ($threshold === false || $threshold < 1 || $threshold > 100) {
+    if ($threshold === false || $threshold < 1 || $threshold > 99) {
         $threshold = 15;
     }
     $urgency = filter_var($config['consumable_alert_urgency'] ?? 3, FILTER_VALIDATE_INT);
@@ -6809,8 +6808,7 @@ function app_glpi_process_consumable_alerts(
         FILTER_VALIDATE_INT
     );
     if ($recoveryThreshold === false || $recoveryThreshold < 1 || $recoveryThreshold > 100
-        || ($threshold < 100 && $recoveryThreshold <= $threshold)
-        || ($threshold === 100 && $recoveryThreshold !== 100)) {
+        || $recoveryThreshold <= $threshold) {
         $recoveryThreshold = $defaultRecoveryThreshold;
     }
     $results = [];
@@ -6917,18 +6915,25 @@ function app_glpi_process_consumable_alerts(
                         $legacyTicketStatus = filter_var($legacyTicketPayload['status'] ?? null, FILTER_VALIDATE_INT);
                         if ($legacyTicketStatus !== false && $legacyTicketStatus !== null
                             && in_array((int) $legacyTicketStatus, [5, 6], true)) {
-                            // A solved/closed legacy ticket is terminal. Discard
-                            // its old reference rather than adopting an unknown link.
+                            // The ticket is terminal, but the consumable episode
+                            // is not. Forget the old ticket and keep this episode
+                            // active until the configured recovery threshold is met.
+                            $terminalLegacyTicketId = $ticketId;
                             $ticketId = null;
                             $existing['glpi_ticket_id'] = null;
                             $existing['glpi_ticket_linked'] = 0;
                             $existing['glpi_printer_id'] = $glpiPrinterId;
                             $legacyTicketDiscarded = true;
                             $legacyUnbound = false;
-                            $wasLow = false;
-                            $triggeredAt = $now;
+                            $wasLow = true;
                             $recoveredAt = null;
                             $status = (int) $legacyTicketStatus === 5 ? 'legacy_ticket_solved' : 'legacy_ticket_closed';
+                            $terminalWord = $status === 'legacy_ticket_solved' ? 'resuelto' : 'cerrado';
+                            $lastError = 'El ticket heredado #' . $terminalLegacyTicketId . ' ya estaba ' . $terminalWord
+                                . '. Se conserva el episodio actual y no se creará otro ticket hasta alcanzar el umbral de recuperación ('
+                                . $supplyRecoveryThreshold . ' %).';
+                            $existing['status'] = $status;
+                            $existing['last_error'] = $lastError;
                             $ticketLinked = false;
                         } elseif ($legacyTicketStatus === false || $legacyTicketStatus === null) {
                             $lastError = 'GLPI no devolvió un estado válido para el ticket heredado #' . $ticketId . '.';
@@ -7068,7 +7073,12 @@ function app_glpi_process_consumable_alerts(
                                         $lastError = 'El ticket histórico no está relacionado con esta impresora GLPI; no se creará un vínculo retroactivo sin conocer el activo original.';
                                     }
                                     $ticketCloseStatus = 'close_skipped_unlinked';
-                                    $failures++;
+                                    if (!empty($link['success'])) {
+                                        $lastError = 'El ticket histórico abierto #' . $ticketId
+                                            . ' no tiene una relación Item_Ticket exacta con esta impresora. Por seguridad no se creó un vínculo retroactivo; revisa el activo original y vincula el ticket manualmente si corresponde, o resuélvelo/cierra si ya no requiere atención.';
+                                    } else {
+                                        $failures++;
+                                    }
                                 }
                             } else {
                                 $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
@@ -7192,7 +7202,7 @@ function app_glpi_process_consumable_alerts(
                 $persistAlertState(
                     $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                     true, $ticketId, $ticketLinked, $heldStatus, $heldError,
-                    $triggeredAt, $recoveredAt, false, $legacyUnbound
+                    $triggeredAt, $recoveredAt, $clearPreviousTicket, $legacyUnbound
                 );
                 if ($legacyLinkPending) {
                     $results[] = [
@@ -7264,6 +7274,32 @@ function app_glpi_process_consumable_alerts(
 
         // The supply is at/below threshold. Reuse the current episode when active.
         if ($wasLow) {
+            if ($ticketId === null && in_array($status, ['legacy_ticket_solved', 'legacy_ticket_closed'], true)) {
+                $terminalMessage = (string) ($existing['last_error'] ?? '');
+                if ($terminalMessage === '') {
+                    $terminalWord = $status === 'legacy_ticket_solved' ? 'resuelto' : 'cerrado';
+                    $terminalMessage = 'El ticket heredado ya estaba ' . $terminalWord
+                        . '. El episodio sigue activo y no se creará otro ticket hasta alcanzar el umbral de recuperación ('
+                        . $supplyRecoveryThreshold . ' %).';
+                }
+                $persistAlertState(
+                    $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                    true, null, false, $status, $terminalMessage, $triggeredAt, $recoveredAt,
+                    $clearPreviousTicket
+                );
+                $results[] = [
+                    'consumable' => $name,
+                    'percentage' => (int) $percentage,
+                    'threshold' => $supplyThreshold,
+                    'direction' => $percentageDirection,
+                    'percentage_label' => $percentageLabel,
+                    'status' => $status,
+                    'ticket_id' => null,
+                    'message' => $terminalMessage,
+                ];
+                continue;
+            }
+
             if ($ticketId === null && $status !== 'ticket_creation_disabled') {
                 $lastError = (string) ($existing['last_error'] ?? 'El episodio quedó registrado sin un ID de ticket verificable.');
                 $failures++;
@@ -8587,7 +8623,8 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                             'creation_failed', 'creation_rejected_retryable', 'creation_uncertain',
                             'creation_id_missing', 'creation_not_verified', 'created_link_pending',
                             'existing_ticket_link_pending', 'recovered_link_pending',
-                            'recovered_ticket_close_pending',
+                            'recovered_ticket_close_pending', 'legacy_ticket_solved',
+                            'legacy_ticket_closed',
                         ], true);
                         $ticketLabel = (int) ($alertResult['ticket_id'] ?? 0) > 0
                             ? 'Ticket #' . (int) $alertResult['ticket_id'] . ' · '
