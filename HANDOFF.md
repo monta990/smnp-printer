@@ -1,4 +1,15 @@
-# HANDOFF — SMNP Printer 1.1.60
+# HANDOFF — SMNP Printer 1.1.62
+
+## Current handoff — 1.1.62
+
+- Application version: 1.1.62. SQLite schema target remains 14; no migration is required.
+- When an automatic consumable alert is recovered above the configured hysteresis, the application closes only the GLPI Ticket ID stored for that local printer/consumable alert episode.
+- Before closing, it reads the ticket and confirms the ticket's exact Item_Ticket relation to the mapped native GLPI Printer asset. It then sends REST V1 PUT Ticket/{id} with status=6 and confirms the closed state using a final GET.
+- Already solved/closed tickets are left unchanged. Unavailable tickets, unverified links, rejected updates and failed read-backs remain visible as pending/error results; telemetry synchronization is not rolled back.
+- The automatic closure is not triggered by a healthy reading without an associated alert ticket, nor does it affect manually created or unrelated tickets.
+- Regression coverage includes close-on-recovery, final state verification and idempotency on repeated healthy syncs. GitHub Actions must pass before deployment.
+
+
 
 ## Current handoff — 1.1.60
 

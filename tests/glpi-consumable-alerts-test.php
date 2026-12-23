@@ -143,6 +143,13 @@ $transport = static function (string $url, string $method, array $headers = [], 
         $itemTicketRelations[] = $input;
         return ['status' => 201, 'body' => json_encode(['id' => $itemTicketCreates]), 'json' => ['id' => $itemTicketCreates]];
     }
+    if ($method === 'PUT' && preg_match('~/Ticket/(\d+)$~', $url, $ticketMatch)) {
+        $payload = json_decode((string) $body, true);
+        alert_check((int) ($payload['input']['id'] ?? 0) === (int) $ticketMatch[1], 'Ticket close must update only the tracked ticket ID.');
+        alert_check((int) ($payload['input']['status'] ?? 0) === 6, 'Recovered consumable ticket must be moved to GLPI closed status 6.');
+        $ticketStatus = 6;
+        return ['status' => 200, 'body' => '{"id":' . (int) $ticketMatch[1] . '}', 'json' => ['id' => (int) $ticketMatch[1]]];
+    }
     if ($method === 'GET' && preg_match('~/Ticket/(\d+)$~', $url)) {
         preg_match('~/Ticket/(\\d+)$~', $url, $ticketMatch);
         $requestedTicketId = (int) ($ticketMatch[1] ?? 0);
@@ -190,10 +197,22 @@ alert_check($itemTicketAttempts === 3, 'A failed Item_Ticket must be retried onl
 alert_check(($result['results'][0]['status'] ?? '') === 'already_created_linked', 'A later poll should retry and complete only the Item_Ticket relation.');
 alert_check(($result['writes'][0]['verified_by_readback'] ?? false) === true, 'A retried Item_Ticket relation must also be verified by GET.');
 
-// A replaced consumable rearms only after the configured recovery hysteresis.
-app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+// Once the replaced toner recovers above hysteresis, its own open ticket must close.
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 $row = app_glpi_consumable_alert_state($db, 1, app_glpi_consumable_alert_key($supply(10)[0]));
 alert_check(is_array($row) && (int) $row['is_low'] === 0, 'Recovery above hysteresis should rearm the alert.');
+$closeCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+alert_check(count($closeCalls) === 1, 'Recovering the tracked consumable must close exactly its associated GLPI ticket.');
+alert_check(str_contains(json_encode($result['writes'] ?? []), 'Ticket/100'), 'The verified ticket close must be included in the sync write report.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'Recovery result must report the closed ticket state.');
+
+// A second healthy sync must not repeat the ticket close.
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(99), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$repeatCloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+alert_check($repeatCloseCalls === [], 'Repeated healthy syncs must not issue a second close operation.');
 
 // If the prior ticket is still open, reuse it rather than opening another one.
 $ticketStatus = 2;
