@@ -26,6 +26,8 @@ alert_check(is_string($integrationSource) && str_contains($integrationSource, "'
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "app_snmp_supply_percentage_semantics"), 'Supply percentage direction must be resolved with model-specific SNMP semantics.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "remaining_space"), 'Canon MF1538C II waste-toner free space must be represented separately from receptacle fill.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'exclusivamente GLPI REST API V1'), 'Settings must display the REST V1-only integration.');
+alert_check(is_string($settingsSource) && str_contains($settingsSource, 'glpi_consumable_alert_recovery_threshold'), 'Settings must expose the consumable recovery threshold.');
+alert_check(is_string($integrationSource) && str_contains($integrationSource, "'consumable_alert_recovery_threshold'"), 'GLPI sync configuration must carry the configurable recovery threshold.');
 alert_check(is_string($migrationSource) && str_contains($migrationSource, 'glpi_consumable_alert_state'), 'The migration must create local alert state.');
 
 if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
@@ -39,7 +41,7 @@ $db = new PDO('sqlite::memory:', null, null, [
 ]);
 $db->exec('PRAGMA foreign_keys = ON');
 $db->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
-$db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II')");
+$db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II'), (6, 'Printer Six')");
 $db->exec(<<<'SQL'
     CREATE TABLE glpi_sync_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,6 +63,7 @@ alert_check(in_array('glpi_printer_id', array_column($alertColumns, 'name'), tru
 $config = [
     'consumable_alerts_enabled' => true,
     'consumable_alert_threshold' => 15,
+    'consumable_alert_recovery_threshold' => 25,
     'consumable_alert_urgency' => 3,
 ];
 
@@ -238,18 +241,100 @@ $repeatTicketReads = array_values(array_filter($requestLog, static fn (array $ca
 alert_check($repeatCloseCalls === [], 'A reopened ticket must not be closed again on a later healthy sync.');
 alert_check($repeatTicketReads === [], 'A previously recovered episode must not query or modify its ticket on every healthy sync.');
 
-// Existing 1.1.61 rows already marked recovered must never be closed retroactively.
+// Real production case (2026-12-23): Canon imageFORCE 1643/P, T06 Black
+// at 99% with an old "recovered" row and native GLPI ticket #1597 still open.
+// The row has no saved asset binding, but GLPI's existing exact Item_Ticket
+// relation proves that this ticket belongs to Printer #7.
 $recoveredKey = app_glpi_consumable_alert_key($supply(10)[0]);
+$realRecoveredTicketId = 1597;
+$itemTicketRelations[] = [
+    'id' => 15970,
+    'tickets_id' => $realRecoveredTicketId,
+    'itemtype' => 'Printer',
+    'items_id' => 7,
+];
 app_glpi_store_consumable_alert_state(
-    $db, 2, $recoveredKey, 'Black Toner Cartridge', 90, 15, false,
-    1770, true, 'recovered', '', gmdate('Y-m-d H:i:s'), gmdate('Y-m-d H:i:s'), false, 56
+    $db, 2, $recoveredKey, 'Canon Toner T06 Black', 99, 15, false,
+    $realRecoveredTicketId, true, 'recovered', '', gmdate('Y-m-d H:i:s'),
+    gmdate('Y-m-d H:i:s'), false, null
 );
 $ticketStatus = 2;
 $requestLog = [];
-$result = app_glpi_process_consumable_alerts($db, $config, $supply(90), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-$retroactivePuts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
-$retroactiveReads = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'GET' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
-alert_check($retroactivePuts === [] && $retroactiveReads === [], 'A 1.1.61 recovered row must not trigger retroactive ticket closure or ticket polling.');
+$result = app_glpi_process_consumable_alerts(
+    $db, $config, $supply(99), $printerData, $printerTwo, 2, 7,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+$retroactivePuts = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT'
+        && str_ends_with($call['url'], '/Ticket/' . $realRecoveredTicketId)
+));
+$retroactiveLinks = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'POST'
+        && str_ends_with($call['url'], '/Item_Ticket/')
+));
+alert_check(count($retroactivePuts) === 1, 'An old recovered ticket that is still open must be closed retroactively when SNMP shows 99% remaining.');
+alert_check($retroactiveLinks === [], 'The existing exact Item_Ticket relation must be reused; no duplicate relation should be posted.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'The historical recovered Canon T06 case must report a verified closed ticket.');
+$realRecoveredState = app_glpi_consumable_alert_state($db, 2, $recoveredKey);
+alert_check(is_array($realRecoveredState)
+    && (int) ($realRecoveredState['glpi_printer_id'] ?? 0) === 7
+    && (int) ($realRecoveredState['glpi_ticket_id'] ?? 0) === $realRecoveredTicketId,
+    'A verified legacy relation must bind the historical episode to the exact current GLPI Printer and preserve ticket #1597.');
+
+// Once the retroactive close is verified, a later technician reopen must be
+// respected; healthy polls never issue another close for the same episode.
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts(
+    $db, $config, $supply(99), $printerData, $printerTwo, 2, 7,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+$retroactiveRepeatWrites = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT'
+        && preg_match('~/Ticket/\\d+$~', $call['url']) === 1
+));
+$retroactiveRepeatReads = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'GET'
+        && preg_match('~/Ticket/\\d+$~', $call['url']) === 1
+));
+alert_check($retroactiveRepeatWrites === [] && $retroactiveRepeatReads === [], 'A technician reopening a retroactively closed ticket must not be overridden on later healthy syncs.');
+
+// An unbound historical ticket without an exact Item_Ticket relation is not safe
+// to attach automatically. Keep it visible as pending for manual verification.
+$unboundSupply = [[
+    'index' => '8.1.1',
+    'type' => 3,
+    'class' => 3,
+    'description' => 'Legacy Unbound Toner',
+    'colorant' => 'black',
+    'percentage' => 99,
+]];
+$unboundKey = app_glpi_consumable_alert_key($unboundSupply[0]);
+$unboundTicketId = 1776;
+app_glpi_store_consumable_alert_state(
+    $db, 2, $unboundKey, 'Legacy Unbound Toner', 99, 15, false,
+    $unboundTicketId, false, 'recovered', '', gmdate('Y-m-d H:i:s'),
+    gmdate('Y-m-d H:i:s'), false, null
+);
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts(
+    $db, $config, $unboundSupply, $printerData, $printerTwo, 2, 56,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+$unsafeUnboundWrites = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT'
+        || ($call['method'] === 'POST' && str_ends_with($call['url'], '/Item_Ticket/'))
+));
+$unboundState = app_glpi_consumable_alert_state($db, 2, $unboundKey);
+alert_check($unsafeUnboundWrites === [], 'An unbound historical ticket without a verified exact relation must not be closed or linked to a possibly different asset.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_link_pending', 'An unbound historical ticket without an exact relation must remain visibly pending.');
+alert_check(is_array($unboundState) && ($unboundState['glpi_printer_id'] ?? null) === null, 'A blocked unbound historical episode must not acquire an unverified GLPI asset binding.');
 
 // A changed GLPI asset must not inherit a previous asset's ticket ID or association.
 app_glpi_store_consumable_alert_state(
@@ -569,5 +654,54 @@ alert_check(is_array($retryState) && (int) $retryState['is_low'] === 0, 'A defin
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerFour, 4, 58, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check(($result['results'][0]['status'] ?? '') === 'created_linked', 'A later sync must retry and create the ticket after the rejection is cleared.');
 alert_check($ticketCreates === $ticketsBeforeRetryScenario + 1, 'The retry must create exactly one successful ticket after the separate class test.');
+
+// The activation and recovery thresholds are independently adjustable in settings.
+$customThresholdConfig = $config;
+$customThresholdConfig['consumable_alert_threshold'] = 30;
+$customThresholdConfig['consumable_alert_recovery_threshold'] = 60;
+$adjustableSupply = static fn (int $percentage): array => [[
+    'index' => '9.1.1',
+    'type' => 3,
+    'class' => 3,
+    'description' => 'Adjustable Toner',
+    'colorant' => 'black',
+    'percentage' => $percentage,
+]];
+$printerSix = ['id' => 6, 'name' => 'Printer Six', 'ip_address' => '10.10.1.26'];
+$expectedTicketPercentage = 20;
+$expectedTicketThreshold = 30;
+$ticketStatus = 2;
+$requestLog = [];
+$beforeCustomThresholdTicketCreates = $ticketCreates;
+$customThresholdTicketId = $nextTicketId;
+$result = app_glpi_process_consumable_alerts(
+    $db, $customThresholdConfig, $adjustableSupply(20), $printerData, $printerSix, 6, 60,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+alert_check($ticketCreates === $beforeCustomThresholdTicketCreates + 1, 'A custom 30% alert threshold must create one ticket at 20% remaining.');
+alert_check((int) ($result['results'][0]['threshold'] ?? 0) === 30, 'The alert result must expose the configured 30% trigger threshold.');
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts(
+    $db, $customThresholdConfig, $adjustableSupply(45), $printerData, $printerSix, 6, 60,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+$prematureCloseCalls = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT'
+        && str_ends_with($call['url'], '/Ticket/' . $customThresholdTicketId)
+));
+$customActiveState = app_glpi_consumable_alert_state($db, 6, app_glpi_consumable_alert_key($adjustableSupply(20)[0]));
+alert_check($prematureCloseCalls === [] && is_array($customActiveState) && (int) $customActiveState['is_low'] === 1, 'A 45% reading must remain active until the independently configured 60% recovery level.');
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts(
+    $db, $customThresholdConfig, $adjustableSupply(60), $printerData, $printerSix, 6, 60,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+$customCloseCalls = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT'
+        && str_ends_with($call['url'], '/Ticket/' . $customThresholdTicketId)
+));
+alert_check(count($customCloseCalls) === 1 && ($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'The custom 60% recovery threshold must close the tracked ticket exactly when reached.');
 
 fwrite(STDOUT, 'GLPI consumable alert tests passed: ' . $assertions . " assertions.\n");

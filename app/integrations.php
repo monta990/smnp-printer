@@ -290,6 +290,18 @@ function app_glpi_migrate_v1_settings(PDO $db): string
 function app_integration_config(PDO $db): array
 {
     $legacyApiBase = app_glpi_migrate_v1_settings($db);
+    $consumableAlertThreshold = max(1, min(100, (int) app_setting_get($db, 'glpi_consumable_alert_threshold', '15')));
+    $defaultRecoveryThreshold = min(100, max($consumableAlertThreshold + 10, 25));
+    $consumableAlertRecoveryThreshold = (int) app_setting_get(
+        $db,
+        'glpi_consumable_alert_recovery_threshold',
+        (string) $defaultRecoveryThreshold
+    );
+    if ($consumableAlertRecoveryThreshold < 1 || $consumableAlertRecoveryThreshold > 100
+        || ($consumableAlertThreshold < 100 && $consumableAlertRecoveryThreshold <= $consumableAlertThreshold)
+        || ($consumableAlertThreshold === 100 && $consumableAlertRecoveryThreshold !== 100)) {
+        $consumableAlertRecoveryThreshold = $defaultRecoveryThreshold;
+    }
 
     return [
         'snmp' => [
@@ -304,7 +316,8 @@ function app_integration_config(PDO $db): array
             'cartridge_catalog_enabled' => app_setting_get($db, 'glpi_cartridge_catalog_enabled', '1') === '1',
             'cartridge_catalog_auto_create' => app_setting_get($db, 'glpi_cartridge_catalog_auto_create', '0') === '1',
             'consumable_alerts_enabled' => app_setting_get($db, 'glpi_consumable_alerts_enabled', '0') === '1',
-            'consumable_alert_threshold' => max(1, min(100, (int) app_setting_get($db, 'glpi_consumable_alert_threshold', '15'))),
+            'consumable_alert_threshold' => $consumableAlertThreshold,
+            'consumable_alert_recovery_threshold' => $consumableAlertRecoveryThreshold,
             'consumable_alert_urgency' => max(1, min(5, (int) app_setting_get($db, 'glpi_consumable_alert_urgency', '3'))),
             'unreachable_alerts_enabled' => app_setting_get($db, 'glpi_unreachable_alerts_enabled', '0') === '1',
             'unreachable_alert_threshold' => max(1, min(20, (int) app_setting_get($db, 'glpi_unreachable_alert_threshold', '3'))),
@@ -326,6 +339,7 @@ function app_glpi_sync_config(PDO $db): array
         'cartridge_catalog_auto_create' => $glpi['cartridge_catalog_auto_create'],
         'consumable_alerts_enabled' => $glpi['consumable_alerts_enabled'],
         'consumable_alert_threshold' => $glpi['consumable_alert_threshold'],
+        'consumable_alert_recovery_threshold' => $glpi['consumable_alert_recovery_threshold'],
         'consumable_alert_urgency' => $glpi['consumable_alert_urgency'],
         'unreachable_alerts_enabled' => $glpi['unreachable_alerts_enabled'],
         'unreachable_alert_threshold' => $glpi['unreachable_alert_threshold'],
@@ -6787,8 +6801,18 @@ function app_glpi_process_consumable_alerts(
     if ($urgency === false || $urgency < 1 || $urgency > 5) {
         $urgency = 3;
     }
-    // A small hysteresis avoids resolving/reopening on minor percentage jitter.
-    $recoveryThreshold = min(100, max($threshold + 10, 25));
+    // Keep the recovery level configurable while retaining the historical
+    // default hysteresis for older callers and existing installations.
+    $defaultRecoveryThreshold = min(100, max($threshold + 10, 25));
+    $recoveryThreshold = filter_var(
+        $config['consumable_alert_recovery_threshold'] ?? $defaultRecoveryThreshold,
+        FILTER_VALIDATE_INT
+    );
+    if ($recoveryThreshold === false || $recoveryThreshold < 1 || $recoveryThreshold > 100
+        || ($threshold < 100 && $recoveryThreshold <= $threshold)
+        || ($threshold === 100 && $recoveryThreshold !== 100)) {
+        $recoveryThreshold = $defaultRecoveryThreshold;
+    }
     $results = [];
     $writes = [];
     $failures = 0;
@@ -6809,7 +6833,8 @@ function app_glpi_process_consumable_alerts(
         string $lastError,
         string $triggeredAt,
         ?string $recoveredAt,
-        bool $clearTicket = false
+        bool $clearTicket = false,
+        bool $preserveUnboundAssetBinding = false
     ) use ($glpiPrinterId): void {
         app_glpi_store_consumable_alert_state(
             $database,
@@ -6826,7 +6851,7 @@ function app_glpi_process_consumable_alerts(
             $triggeredAt,
             $recoveredAt,
             $clearTicket,
-            $glpiPrinterId
+            $preserveUnboundAssetBinding ? null : $glpiPrinterId
         );
     };
 
@@ -6957,10 +6982,13 @@ function app_glpi_process_consumable_alerts(
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
-        // Close only on the active-low -> recovered transition, or retry an
-        // incomplete link/close from that transition. Rows already marked
-        // recovered by 1.1.61 are deliberately not closed retroactively.
-        $closeDue = $wasLow || in_array($status, ['recovered_link_pending', 'recovered_ticket_close_pending'], true);
+        // Reconcile historical rows already marked "recovered" by older
+        // releases as well as an active recovery or an explicitly pending close.
+        // Finalized states are excluded so a later manual reopen is respected.
+        $closeAlreadyFinalized = in_array($status, ['recovered_ticket_closed', 'recovered_ticket_solved'], true);
+        $closeDue = !$closeAlreadyFinalized && (
+            $wasLow || in_array($status, ['recovered', 'recovered_link_pending', 'recovered_ticket_close_pending'], true)
+        );
 
         if ($hasRecovered) {
             $ticketMissing = false;
@@ -6992,11 +7020,37 @@ function app_glpi_process_consumable_alerts(
                             $lastError = 'GLPI no devolvió un estado válido para el ticket #' . $ticketId . '.';
                             $failures++;
                         } else {
-                            $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
-                            $ticketLinked = !empty($link['success']);
-                            if ($ticketLinked) {
-                                $lastError = '';
-                                if (!empty($link['created'])) {
+                            if ($legacyUnbound) {
+                                // An older row without an asset binding may only
+                                // close when GLPI already proves the exact relation.
+                                // Never create a historical link when the original
+                                // GLPI Printer cannot be identified safely.
+                                $link = app_glpi_read_consumable_ticket_printer_relation(
+                                    $request,
+                                    $base,
+                                    $headers,
+                                    $ticketId,
+                                    $glpiPrinterId
+                                );
+                                $ticketLinked = !empty($link['success']) && !empty($link['exists']);
+                                if ($ticketLinked) {
+                                    $legacyUnbound = false;
+                                } else {
+                                    $lastError = (string) ($link['message'] ?? 'El ticket histórico no tiene una relación verificable con esta impresora.');
+                                    if (!empty($link['success'])) {
+                                        $lastError = 'El ticket histórico no está relacionado con esta impresora GLPI; no se creará un vínculo retroactivo sin conocer el activo original.';
+                                    }
+                                    $ticketCloseStatus = 'close_skipped_unlinked';
+                                    $failures++;
+                                }
+                            } else {
+                                $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                                $ticketLinked = !empty($link['success']);
+                                if (!$ticketLinked) {
+                                    $lastError = (string) ($link['message'] ?? 'No se pudo verificar la relación del ticket con la impresora.');
+                                    $ticketCloseStatus = 'close_skipped_unlinked';
+                                    $failures++;
+                                } elseif (!empty($link['created'])) {
                                     $writes[] = [
                                         'method' => 'POST',
                                         'resource' => 'Item_Ticket',
@@ -7004,6 +7058,10 @@ function app_glpi_process_consumable_alerts(
                                         'verified_by_readback' => true,
                                     ];
                                 }
+                            }
+
+                            if ($ticketLinked) {
+                                $lastError = '';
                                 $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId, $ticketRead);
                                 $ticketCloseStatus = (string) ($close['status'] ?? 'close_pending');
                                 if (!empty($close['success'])) {
@@ -7013,10 +7071,6 @@ function app_glpi_process_consumable_alerts(
                                     $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket recuperado.');
                                     $failures++;
                                 }
-                            } else {
-                                $lastError = (string) ($link['message'] ?? 'No se pudo verificar la relación del ticket con la impresora.');
-                                $ticketCloseStatus = 'close_skipped_unlinked';
-                                $failures++;
                             }
                         }
                     } else {
@@ -7078,7 +7132,9 @@ function app_glpi_process_consumable_alerts(
             $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 false, $ticketId, $ticketLinked, $recoveryStatus, $lastError, $triggeredAt,
-                $wasLow ? $now : $recoveredAt, $ticketMissing || $clearPreviousTicket
+                $wasLow ? $now : $recoveredAt,
+                $ticketMissing || $clearPreviousTicket,
+                $legacyUnbound
             );
             $results[] = [
                 'consumable' => $name,

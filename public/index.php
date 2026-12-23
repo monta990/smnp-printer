@@ -320,10 +320,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $unreachableAlertsEnabled = isset($_POST['glpi_unreachable_alerts_enabled']) ? '1' : '0';
         $unreachableAlertThreshold = filter_var($_POST['glpi_unreachable_alert_threshold'] ?? '3', FILTER_VALIDATE_INT);
         $consumableAlertThreshold = filter_var($_POST['glpi_consumable_alert_threshold'] ?? '15', FILTER_VALIDATE_INT);
+        $thresholdForRecoveryDefault = $consumableAlertThreshold !== false ? (int) $consumableAlertThreshold : 15;
+        $defaultRecoveryThreshold = min(100, max($thresholdForRecoveryDefault + 10, 25));
+        $consumableAlertRecoveryThreshold = filter_var(
+            $_POST['glpi_consumable_alert_recovery_threshold'] ?? (string) $defaultRecoveryThreshold,
+            FILTER_VALIDATE_INT
+        );
         $errors = [];
 
         if ($consumableAlertThreshold === false || $consumableAlertThreshold < 1 || $consumableAlertThreshold > 100) {
             $errors[] = 'El umbral de consumibles debe ser un porcentaje entre 1 y 100.';
+        }
+        if ($consumableAlertRecoveryThreshold === false || $consumableAlertRecoveryThreshold < 1 || $consumableAlertRecoveryThreshold > 100) {
+            $errors[] = 'El umbral de recuperación debe ser un porcentaje entre 1 y 100.';
+        } elseif ($consumableAlertThreshold !== false && $consumableAlertThreshold < 100
+            && $consumableAlertRecoveryThreshold <= $consumableAlertThreshold) {
+            $errors[] = 'El umbral de recuperación debe ser mayor que el umbral de alerta.';
+        } elseif ($consumableAlertThreshold === 100 && $consumableAlertRecoveryThreshold !== 100) {
+            $errors[] = 'Cuando el umbral de alerta es 100 %, el umbral de recuperación también debe ser 100 %.';
         }
         if ($unreachableAlertThreshold === false || $unreachableAlertThreshold < 1 || $unreachableAlertThreshold > 20) {
             $errors[] = 'El número de intentos sin respuesta debe estar entre 1 y 20.';
@@ -373,6 +387,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 app_setting_set($db, 'glpi_cartridge_catalog_auto_create', isset($_POST['glpi_cartridge_catalog_auto_create']) ? '1' : '0');
                 app_setting_set($db, 'glpi_consumable_alerts_enabled', $consumableAlertsEnabled);
                 app_setting_set($db, 'glpi_consumable_alert_threshold', (string) $consumableAlertThreshold);
+                app_setting_set($db, 'glpi_consumable_alert_recovery_threshold', (string) $consumableAlertRecoveryThreshold);
                 app_setting_set($db, 'glpi_consumable_alert_urgency', '3');
                 app_setting_set($db, 'glpi_unreachable_alerts_enabled', $unreachableAlertsEnabled);
                 app_setting_set($db, 'glpi_unreachable_alert_threshold', (string) $unreachableAlertThreshold);
@@ -1128,6 +1143,17 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
     $cartridgeCatalogAutoCreate = app_setting_get($db, 'glpi_cartridge_catalog_auto_create', '0') === '1';
     $consumableAlertsEnabled = app_setting_get($db, 'glpi_consumable_alerts_enabled', '0') === '1';
     $consumableAlertThreshold = max(1, min(100, (int) app_setting_get($db, 'glpi_consumable_alert_threshold', '15')));
+    $defaultRecoveryThreshold = min(100, max($consumableAlertThreshold + 10, 25));
+    $consumableAlertRecoveryThreshold = (int) app_setting_get(
+        $db,
+        'glpi_consumable_alert_recovery_threshold',
+        (string) $defaultRecoveryThreshold
+    );
+    if ($consumableAlertRecoveryThreshold < 1 || $consumableAlertRecoveryThreshold > 100
+        || ($consumableAlertThreshold < 100 && $consumableAlertRecoveryThreshold <= $consumableAlertThreshold)
+        || ($consumableAlertThreshold === 100 && $consumableAlertRecoveryThreshold !== 100)) {
+        $consumableAlertRecoveryThreshold = $defaultRecoveryThreshold;
+    }
     $unreachableAlertsEnabled = app_setting_get($db, 'glpi_unreachable_alerts_enabled', '0') === '1';
     $unreachableAlertThreshold = max(1, min(20, (int) app_setting_get($db, 'glpi_unreachable_alert_threshold', '3')));
     $autoSyncHistory = $db->query('SELECT * FROM glpi_auto_sync_runs ORDER BY id DESC LIMIT 10')->fetchAll();
@@ -1376,10 +1402,14 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
         <div class="section-divider"></div>
         <div class="panel-heading"><div><p class="eyebrow">Mesa de ayuda · Automatización</p><h3>Tickets automáticos por consumibles</h3></div><span class="status <?= $consumableAlertsEnabled ? 'active' : 'inactive' ?>"><?= $consumableAlertsEnabled ? 'Habilitado · V1' : 'Deshabilitado' ?></span></div>
         <p class="section-description">Cuando una lectura SNMP confiable indique que un consumible llegó al umbral, SMNP Printer crea una solicitud nativa en GLPI y la asocia con la impresora. Se evalúa en cada sincronización manual, global o programada; no agrega un sondeo SNMP independiente. Se genera una sola solicitud por episodio y consumible; no se envía correo desde la impresora.</p>
-        <div class="form-grid two-columns">
-          <label>Umbral de vida restante (%)
+        <div class="form-grid two-columns alert-settings-grid">
+          <label>Umbral de alerta · vida restante (%)
             <input type="number" name="glpi_consumable_alert_threshold" min="1" max="100" step="1" value="<?= $consumableAlertThreshold ?>">
-            <small>Valor inicial: 15 %. Tóner y consumibles que se agotan: alerta en 15 % o menos. Depósitos de residuos que se llenan: alerta al alcanzar 85 % de llenado. La alerta se rearma con histéresis al recuperar el consumible.</small>
+            <small>Valor inicial: 15 %. Tóner y consumibles que se agotan: alerta en este porcentaje o menos. En receptáculos de residuos, 15 % de espacio libre o menos también genera la alerta.</small>
+          </label>
+          <label>Umbral de recuperación · vida restante (%)
+            <input type="number" name="glpi_consumable_alert_recovery_threshold" min="<?= $consumableAlertThreshold < 100 ? $consumableAlertThreshold + 1 : 100 ?>" max="100" step="1" value="<?= $consumableAlertRecoveryThreshold ?>">
+            <small>Valor inicial: 25 %. El episodio se rearma y el ticket se cierra al alcanzar este porcentaje o más. Debe ser mayor que el umbral de alerta.</small>
           </label>
           <label class="check-row"><input type="checkbox" name="glpi_consumable_alerts_enabled" value="1" <?= $consumableAlertsEnabled ? 'checked' : '' ?>> Activar tickets automáticos</label>
         </div>

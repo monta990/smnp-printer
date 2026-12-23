@@ -2,9 +2,16 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.61:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.64:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
 
-**Estado vigente en 1.1.63:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+## 1.1.64 - 2026-12-23
+
+- Las filas históricas que ya estaban en estado recovered ahora se reconcilian retroactivamente: si conservan un ticket abierto, el nivel actual alcanza el umbral de recuperación y GLPI confirma el vínculo exacto Item_Ticket con la misma impresora, se cierra el ticket existente sin crear otro.
+- Para filas heredadas sin activo GLPI guardado, solo se cierra cuando ya existe la relación exacta Item_Ticket con la impresora actual; nunca se crea un vínculo retroactivo cuando el activo original no puede probarse. El caso real Canon imageFORCE 1643/P, tóner T06 negro al 99% y ticket #1597 queda cubierto por regresión.
+- Después de un cierre verificado no se vuelve a cerrar el ticket en sincronizaciones posteriores; se respeta una reapertura manual. Los estados GLPI 5 (resuelto) y 6 (cerrado) se distinguen y los fallos ambiguos se verifican mediante GET.
+- Se habilita la configuración independiente del umbral de activación (15% predeterminado) y el umbral de recuperación (25% predeterminado) desde Configuración → GLPI. La histéresis deja de ser un valor fijo en el código.
+- Se agregan pruebas para el cierre retroactivo seguro, bloqueo de tickets históricos sin vínculo verificable, reapertura manual y umbrales de activación/recuperación personalizados.
+- Versión de aplicación: 1.1.64; esquema SQLite: 14 (sin migración).
 
 ## 1.1.63 - 2026-12-23
 
