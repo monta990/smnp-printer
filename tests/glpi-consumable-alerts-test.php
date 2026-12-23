@@ -258,6 +258,10 @@ app_glpi_store_consumable_alert_state(
     $realRecoveredTicketId, true, 'recovered', '', gmdate('Y-m-d H:i:s'),
     gmdate('Y-m-d H:i:s'), false, null
 );
+// The upsert intentionally preserves a known asset when passed NULL. Reset the
+// row explicitly to reproduce a schema-013-era unbound historical record.
+$retroactiveReset = $db->prepare('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = :printer_id AND consumable_key = :consumable_key');
+$retroactiveReset->execute([':printer_id' => 2, ':consumable_key' => $recoveredKey]);
 $ticketStatus = 2;
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts(
@@ -274,7 +278,13 @@ $retroactiveLinks = array_values(array_filter(
     static fn (array $call): bool => $call['method'] === 'POST'
         && str_ends_with($call['url'], '/Item_Ticket/')
 ));
-alert_check(count($retroactivePuts) === 1, 'An old recovered ticket that is still open must be closed retroactively when SNMP shows 99% remaining.');
+alert_check(
+    count($retroactivePuts) === 1,
+    'An old recovered ticket that is still open must be closed retroactively when SNMP shows 99% remaining; result='
+        . json_encode($result, JSON_UNESCAPED_SLASHES)
+        . '; row=' . json_encode(app_glpi_consumable_alert_state($db, 2, $recoveredKey), JSON_UNESCAPED_SLASHES)
+        . '; calls=' . json_encode($requestLog, JSON_UNESCAPED_SLASHES)
+);
 alert_check($retroactiveLinks === [], 'The existing exact Item_Ticket relation must be reused; no duplicate relation should be posted.');
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'The historical recovered Canon T06 case must report a verified closed ticket.');
 $realRecoveredState = app_glpi_consumable_alert_state($db, 2, $recoveredKey);
