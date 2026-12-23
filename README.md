@@ -1,282 +1,373 @@
-# SMNP Printer
+<p align="center">
+  <img src="logo.png" width="136" alt="SMNP Printer logo">
+</p>
 
-**Supervisión centralizada de impresoras de red e integración con GLPI.**
+<h1 align="center">SMNP Printer</h1>
 
-SMNP Printer es una plataforma web para inventariar, supervisar y diagnosticar impresoras de red mediante SNMP, y llevar sus métricas operativas a GLPI utilizando sus recursos nativos. Reúne en una sola consola la identificación de equipos, lectura de contadores y consumibles, análisis de información específica de fabricantes, historial de diagnósticos y automatización de sincronizaciones y alertas.
+<p align="center">
+  <strong>Network printer monitoring, diagnostics and native GLPI synchronization</strong>
+</p>
 
-Está pensada para organizaciones que administran flotas de impresoras de distintos fabricantes y necesitan visibilidad de su estado y consumibles sin desplegar un agente en cada equipo ni instalar un plugin adicional en GLPI. La aplicación consulta las impresoras en modo de solo lectura y deja que GLPI continúe siendo el sistema de inventario y la interfaz de consulta de sus gráficas nativas.
+<p align="center">
+  <a href="https://github.com/monta990/smnp-printer/actions/workflows/ci.yml"><img src="https://github.com/monta990/smnp-printer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/PHP-8.6%20CI%20tested-777BB4?style=flat-square" alt="PHP 8.6 CI tested">
+  <img src="https://img.shields.io/badge/Platform-Windows%20Server%20%7C%20IIS-0078D4?style=flat-square" alt="Windows Server and IIS">
+  <img src="https://img.shields.io/badge/SNMP-v1%20%7C%20v2c%20%7C%20v3-1685D1?style=flat-square" alt="SNMP versions">
+  <img src="https://img.shields.io/badge/GLPI-REST%20API%20V1-3A6EA5?style=flat-square" alt="GLPI REST API V1">
+  <img src="https://img.shields.io/badge/Database-SQLite-003B57?style=flat-square" alt="SQLite">
+</p>
 
-**Propuesta de valor**
+---
 
-- **Visibilidad de la flota:** concentra la información SNMP de impresoras de distintos fabricantes en una consola administrativa.
-- **Métricas útiles:** organiza contadores, consumibles, identidad del dispositivo y datos de red, respetando la semántica publicada por cada firmware.
-- **Integración nativa con GLPI:** actualiza activos de impresora, históricos y consumibles mediante la API REST V1, sin modificar el núcleo ni requerir plugins adicionales.
-- **Automatización operativa:** permite sincronizaciones individuales, globales y programadas, además de alertas configurables para consumibles bajos y pérdida de comunicación SNMP.
-- **Control y trazabilidad:** conserva diagnósticos e historial, verifica la identidad de los activos antes de escribir y protege las credenciales almacenadas.
+## Overview
 
-**Plataforma:** aplicación web PHP para Windows Server, IIS y FastCGI, con SQLite local.  
-**Integración:** GLPI REST API V1 y objetos nativos de GLPI.  
-**Operación SNMP:** consultas de solo lectura; no modifica la configuración de las impresoras.
+**SMNP Printer** is a standalone PHP application for managing and monitoring network printers through SNMP and synchronizing verified printer telemetry with GLPI.
 
-Este README describe el producto y su funcionamiento actual. Los cambios específicos de cada entrega se documentan en [CHANGELOG.md](CHANGELOG.md); las instrucciones para preparar una entrega y su estado de pruebas están en [HANDOFF.md](HANDOFF.md) y [VALIDATION.md](VALIDATION.md).
+It brings printer inventory, reusable SNMP profiles, manufacturer-specific diagnostics, counters, consumable levels, synchronization history and operational alerts into one web interface. GLPI remains the system of record for printer assets and native reporting: SMNP Printer uses the **GLPI REST API V1** and standard GLPI resources rather than writing directly to the GLPI database or installing a companion plugin.
 
-## Qué resuelve
+The documented deployment target is **Windows Server, IIS and PHP FastCGI**, with a local SQLite database. Printer queries use SNMP read operations only; the application does not change printer configuration.
 
-La aplicación mantiene un registro operativo de las impresoras y permite consultar, desde un solo lugar, qué equipos responden por SNMP, qué información publica cada firmware, cuáles son sus contadores y qué consumibles pueden medirse. Cuando se configura GLPI, utiliza esa información para actualizar los activos de impresora que ya existen en GLPI.
+> **This is a standalone application, not a GLPI plugin.** Only the application's public directory should be exposed by IIS. Its application code, database migrations and persistent storage must remain outside the web root.
 
-SMNP Printer no sustituye al inventario de GLPI ni crea un inventario paralelo de activos en GLPI. Su base SQLite conserva la configuración local, los perfiles SNMP, el historial de diagnósticos y de sincronización, y el estado necesario para coordinar automatizaciones.
+## Features
 
-## Funciones principales
-
-### Inventario local de impresoras
-
-- Registrar, editar, activar, desactivar y eliminar impresoras administradas por la aplicación.
-- Guardar nombre, dirección IP, ubicación y observaciones.
-- Aceptar direcciones IPv4 e IPv6 y evitar registros duplicados de una misma IP.
-- Buscar por nombre, IP o ubicación.
-- Asignar a cada impresora su propio perfil SNMP.
-
-### Perfiles SNMP
-
-Se pueden definir varios perfiles y reutilizarlos entre impresoras. Cada perfil conserva los parámetros de conexión y sus secretos cifrados.
-
-- **SNMPv1 y SNMPv2c:** comunidad de solo lectura, puerto UDP, timeout y reintentos.
-- **SNMPv3:** usuario USM, nivel `noAuthNoPriv`, `authNoPriv` o `authPriv`, protocolos de autenticación y privacidad disponibles en la compilación Net-SNMP, y contexto opcional.
-- Probar un perfil guardado contra una impresora sin cambiar el perfil que tiene asignado.
-- Diagnosticar conectividad y mostrar los valores originales, OID y errores disponibles sin revelar comunidades ni frases secretas.
-
-Las pruebas SNMP son de solo lectura. La aplicación utiliza operaciones GET/WALK y no ejecuta SNMP SET, cambios de configuración ni reinicios en las impresoras.
-
-### Lectura y análisis de impresoras
-
-La aplicación consulta Printer-MIB y, cuando el fabricante y el equipo lo permiten, MIB empresariales complementarias. Puede presentar información como:
-
-- Identidad publicada por el equipo: fabricante, modelo, descripción, nombre, número de serie y `sysObjectID`.
-- Contador acumulado y unidad informada por el dispositivo.
-- Contadores de páginas, impresiones, copias, escaneos, fax, color, blanco y negro y dúplex, únicamente cuando existe una métrica con semántica identificable.
-- Consumibles: descripción, tipo, color, nivel, capacidad, porcentaje y unidad cuando el firmware publica datos suficientes.
-- Información de red e interfaces, incluidas relaciones IP/MAC cuando las tablas SNMP permiten asociarlas inequívocamente.
-- Diagnósticos específicos para familias de Canon, HP, Samsung, Xerox, Lexmark, Zebra, Brother, Kyocera, Ricoh, Konica Minolta, Sharp, Epson, OKI y Pantum, según los OID que publique cada modelo y firmware.
-
-La disponibilidad no es idéntica entre fabricantes ni entre modelos de una misma marca. Un dato que el firmware no publique, que la comunidad no permita leer o que llegue como desconocido no se inventa ni se transforma en cero. Los estados negativos especiales de Printer-MIB no se interpretan como cantidades o porcentajes.
-
-Las métricas propietarias se mantienen separadas cuando representan funciones distintas. No se suman contadores que puedan solaparse, ni se convierten automáticamente escaneos, ciclos de mantenimiento, tambores o fusores en páginas impresas.
-
-### Integración con GLPI
-
-La comunicación se realiza exclusivamente mediante **GLPI REST API V1**. La URL suele terminar en `/api.php/v1`; en instalaciones que conservan la ruta heredada puede utilizarse `/apirest.php`. La autenticación utiliza un User Token y un App-Token opcional, según la configuración del servidor.
-
-SMNP Printer trabaja con objetos y recursos nativos:
-
-| Objeto de GLPI | Uso |
+| Area | Capabilities |
 |---|---|
-| `Printer` | Identificar y verificar el activo existente; actualizar `last_pages_counter` cuando corresponde. |
-| `PrinterLog` | Crear o actualizar el punto histórico diario de contadores acumulados. |
-| `Printer_CartridgeInfo` | Sincronizar las propiedades de consumibles mostradas en la pestaña Cartuchos. |
-| `Manufacturer`, `CartridgeItem` y compatibilidades | Consultar el catálogo de modelos de cartucho y gestionar altas identificables cuando se habilita la opción correspondiente. |
-| `Ticket` y `Item_Ticket` | Crear, leer y actualizar tickets automáticos; crear relaciones con el activo de impresora. |
+| **Printer inventory** | Register, edit, enable, disable and search printers by name, IP address or location. Supports IPv4 and IPv6. |
+| **SNMP profiles** | Reusable per-printer profiles for SNMPv1, SNMPv2c and SNMPv3, including timeout, retries, security level, authentication, privacy and optional context settings. |
+| **Diagnostics** | Inspect device identity, OIDs, counters, network interfaces, consumables and vendor-specific responses without exposing stored communities or passphrases. |
+| **Manufacturer support** | Standard Printer-MIB plus tested vendor MIB integrations for supported Canon, HP, Samsung, Xerox, Lexmark, Zebra, Brother, Kyocera, Ricoh, Konica Minolta, Sharp, Epson, OKI and Pantum devices. Actual data depends on model, firmware and SNMP access. |
+| **GLPI asset synchronization** | Match an existing native Printer asset by verified serial number, with a carefully constrained MAC-to-UUID fallback when the serial is unavailable. |
+| **Counters and history** | Update the current printer counter and native daily PrinterLog records, preserving the meaning and unit of each reported metric. |
+| **Consumables** | Synchronize measurable levels to Printer_CartridgeInfo and optionally look up or create supported cartridge catalogue models and compatibilities. |
+| **Automatic tickets** | Optional consumable-low and SNMP-unreachable alerts using native GLPI Ticket and Item_Ticket resources. |
+| **Scheduling** | Run synchronization for one printer, all active printers or through a Windows Task Scheduler worker. |
+| **Auditability** | Keep local diagnostic, synchronization and scheduled-run history in SQLite, with read-back verification for GLPI writes. |
 
-#### Cómo identifica el activo
+### Architecture
 
-1. El número de serie leído por SNMP es la identidad principal.
-2. Si el equipo no publica un número de serie válido, puede utilizarse una MAC como alternativa únicamente cuando SNMP permite asociarla a una interfaz cuya IP coincide exactamente con la IP registrada en SMNP Printer.
-3. Esa MAC se compara con el campo nativo `Printer.uuid` de GLPI. No se escribe ni modifica el UUID automáticamente.
-4. La búsqueda debe devolver un único activo y la aplicación vuelve a leerlo individualmente para verificar la identidad antes de modificar datos.
-
-Si no hay coincidencia única y verificable, la sincronización detiene las escrituras para ese activo. SMNP Printer no crea impresoras GLPI ni cambia automáticamente su serie, UUID, nombre, IP, modelo, fabricante, ubicación o estado.
-
-#### Contadores e históricos
-
-- Actualiza `Printer.last_pages_counter` con un contador acumulado cuya unidad y semántica puedan verificarse.
-- Crea o actualiza un punto diario en `PrinterLog` usando la fecha de GLPI, no la fecha local de IIS.
-- Conserva separados los contadores de total, B/N, color, impresiones, copias, escaneos, fax y dúplex cuando el equipo los informa con significado conocido.
-- Protege contra regresiones de contadores, identidades ambiguas y duplicados.
-- Vuelve a consultar los valores escritos para comprobar que GLPI guardó el resultado esperado.
-
-Los valores históricos enviados son acumulados, no diferencias calculadas por SMNP Printer. La interpretación visual final corresponde a las gráficas nativas de GLPI.
-
-#### Consumibles y catálogo
-
-Los niveles medibles se sincronizan en `Printer_CartridgeInfo`. Los porcentajes solo se envían cuando están reportados como porcentaje o se pueden calcular con una unidad y capacidad válidas. Estados como vacío, desconocido o cantidades sin unidad fiable se conservan como información textual cuando es apropiado; no se convierten en porcentajes ficticios.
-
-La aplicación puede consultar modelos de cartucho y sus compatibilidades en el catálogo nativo de GLPI. La búsqueda y vinculación de modelos está habilitada por defecto; la creación automática está desactivada por defecto y se limita a referencias Canon que el equipo publique con datos suficientes (por ejemplo, T03/T06). Esta función administra modelos y compatibilidades, no unidades físicas de cartucho: no instala cartuchos, no descuenta existencias y no modifica stock.
-
-#### Gráficas nativas
-
-SMNP Printer alimenta `Printer` y `PrinterLog`; GLPI muestra sus gráficas, series, filtros de periodo, distribución dinámica y comparación. No se instala un plugin, no se modifican archivos del núcleo y no se inyecta una interfaz de gráficas propia en GLPI.
-
-### Automatización de sincronización
-
-La sincronización individual, global y programada utiliza el mismo servicio y las mismas reglas de identidad y verificación.
-
-- **Individual:** ejecutar la sincronización desde una impresora o su diagnóstico.
-- **Global:** procesar todas las impresoras activas, aunque el listado esté filtrado. Los resultados se registran por equipo y se presentan progresivamente; un error individual no detiene el resto del lote.
-- **Programada:** una tarea de Windows ejecuta el worker CLI. La frecuencia se configura en la aplicación; la tarea comprueba cada minuto si ya corresponde ejecutar el siguiente ciclo. Solo procesa impresoras activas.
-- **Bloqueos compartidos:** las ejecuciones manuales, globales y programadas se serializan para evitar escrituras simultáneas sobre la misma información.
-
-Los resultados y diagnósticos recientes se guardan en SQLite para consulta desde la aplicación.
-
-### Tickets automáticos
-
-Las automatizaciones son opcionales y están desactivadas por defecto. Se evalúan durante las sincronizaciones existentes; no crean un sondeo SNMP independiente.
-
-**Alertas de consumibles**
-
-- Umbral de activación predeterminado: 15% de vida restante; configurable entre 1% y 99% desde Configuración → GLPI.
-- Umbral de recuperación predeterminado: 25% de vida restante; configurable entre 1% y 100%, siempre por encima del umbral de activación. Un umbral de activación del 99% puede utilizar recuperación al 100%.
-- Para depósitos cuyo nivel representa espacio libre restante (clase 4 de Printer-MIB), se aplica la misma regla sobre espacio disponible: con un umbral de 15%, la alerta aparece cuando queda 15% o menos (equivalente a 85% o más de llenado).
-- Se evita generar tickets repetidos para el mismo episodio. La alerta se rearma cuando el consumible alcanza el umbral de recuperación configurado.
-- Cada impresora tiene en el listado principal una casilla independiente para permitir o impedir la creación automática de tickets por consumibles. Está activada por defecto, incluidas las impresoras ya registradas al actualizar la aplicación.
-- Desactivar la casilla no detiene SNMP ni la sincronización de contador, PrinterLog o niveles de consumibles en GLPI. El sistema sigue registrando el estado del consumible y su recuperación, pero no crea nuevos tickets para esa impresora. Esta casilla no deshabilita la recuperación ni el cierre de un ticket existente; para evitar cierres automáticos durante mantenimiento, pausa la tarea programada o desactiva temporalmente las alertas globales de consumibles. Si se vuelve a activar mientras el consumible continúa bajo el umbral, se puede generar el ticket del episodio vigente. La preferencia se vuelve a leer desde SQLite al comenzar cada impresora, por lo que un cambio durante una sincronización global o programada se respeta en las impresoras que aún no inician.
-- Si una asociación falla después de crear el ticket, se puede reintentar el vínculo sin crear otro ticket.
-- Cuando el nivel alcanza la recuperación configurada, se cierra el ticket GLPI registrado para ese episodio. Las filas históricas `recovered` con ID de ticket se revisan cuando la lectura SNMP actual alcanza el umbral de recuperación; con valores predeterminados (alerta 15% / recuperación 25%), una lectura de 20% no inicia esa revisión. Antes de cerrar, GLPI debe confirmar la relación exacta `Item_Ticket` con la impresora actualmente asignada.
-- **Preparación obligatoria del despliegue:** antes de actualizar, pausa la tarea programada de sincronización GLPI o desactiva temporalmente las alertas de consumibles en Configuración → GLPI. Revisa los tickets históricos que podrían cerrarse; después del despliegue, vuelve a habilitar la sincronización y/o las alertas según corresponda. La casilla por impresora controla la creación de tickets nuevos, pero no impide el cierre de tickets durante la recuperación.
-- En la primera sincronización que alcance el umbral de recuperación, una fila histórica `recovered` con ticket abierto puede cerrarse si se verifica su relación exacta con la impresora. Esto incluye tickets que un técnico dejó abiertos o reabrió antes de actualizar: el estado histórico local no registra esa intención.
-- Para una fila histórica **sin vínculo guardado al activo GLPI original**, la aplicación solo adopta/cierra el ticket si GLPI ya confirma una relación `Item_Ticket` exacta con la impresora actual; el indicador booleano heredado no basta y no se crea un vínculo retroactivo. Si no se puede probar la relación, el caso permanece pendiente para revisión manual. Cuando la fila sí conserva el ID del activo GLPI original y coincide con la impresora asignada, la aplicación puede crear la relación faltante, verificarla y continuar con el cierre. Una ausencia confirmada del vínculo en un caso no verificable no se contabiliza como fallo técnico recurrente; los errores reales de consulta sí.
-- El estado 6 de GLPI se confirma mediante una lectura posterior. Los tickets en estado 5 se muestran como **resueltos**, no como cerrados. Si el cierre queda pendiente, la aplicación lo reintenta en la siguiente sincronización y lo muestra como advertencia.
-- Después de confirmar el cierre, las sincronizaciones saludables no vuelven a enviar el cierre. Si un técnico reabre manualmente el ticket, SMNP Printer respeta esa reapertura.
-- Si una impresora local cambia a otro activo GLPI, la referencia al ticket del activo anterior se descarta; nunca se cierra ni se asocia a la nueva impresora un ticket de otro activo.
-
-**Alertas de impresoras sin respuesta SNMP**
-
-- Umbral predeterminado: 3 fallos consecutivos; configurable entre 1 y 20.
-- La impresora se identifica mediante el ID `Printer` guardado en una sincronización GLPI anterior y exitosa. Antes de crear el ticket, se verifica que el activo siga existiendo y después se relaciona mediante `Item_Ticket`.
-- Si no existe una asociación verificable, no se crea un ticket sin impresora vinculada.
-- Cuando SNMP vuelve a responder, se reinicia el contador de fallos. La aplicación no cierra automáticamente el ticket ya creado.
-
-La falta de respuesta SNMP no demuestra por sí sola que el equipo esté apagado: también puede deberse a una comunidad o usuario incorrecto, timeout, pérdida de red o filtrado del puerto UDP 161. El ticket describe el fallo de comunicación observado; el operador debe revisar el perfil y la red.
-
-## Límites de alcance
-
-- No instala ni requiere plugins adicionales en GLPI.
-- No modifica el núcleo de GLPI ni escribe directamente en su base de datos.
-- No crea activos `Printer` en GLPI; sincroniza activos previamente registrados y verificados.
-- No modifica la identidad, configuración ni estado de la impresora en GLPI.
-- No crea ni instala cartuchos físicos y no cambia inventario o stock.
-- No ejecuta comandos SNMP SET ni cambios de configuración en la impresora.
-- No garantiza que todos los fabricantes/modelos publiquen los mismos OID, métricas o niveles de consumibles.
-
-## Requisitos
-
-### Servidor de aplicación
-
-- Windows Server con IIS y PHP mediante FastCGI (modelo de despliegue documentado para el proyecto).
-- PHP con las extensiones `pdo_sqlite`, `sqlite3`, `mbstring`, `curl` y `snmp` habilitadas tanto en IIS como en PHP CLI si se usa la tarea programada.
-- Soporte Argon2id disponible en `password_hash()` para crear la cuenta administradora.
-- OpenSSL o Sodium para cifrado autenticado de secretos.
-- Net-SNMP compatible con las opciones SNMPv3 que se quieran utilizar.
-- No requiere Composer ni dependencias JavaScript externas.
-
-La validación de cada entrega registra el runtime PHP realmente disponible en [VALIDATION.md](VALIDATION.md). Confirma también el `php.ini` que carga FastCGI; puede ser distinto al utilizado por la consola.
-
-### Conectividad
-
-- Desde el servidor de SMNP Printer hacia las impresoras: UDP 161 o el puerto SNMP configurado.
-- Desde el servidor hacia GLPI: conectividad HTTP o HTTPS con el servidor GLPI y resolución DNS cuando corresponda.
-- Certificados TLS de confianza para conexiones HTTPS. HTTPS mantiene la validación del certificado; no desactives la validación SSL para resolver errores de confianza. HTTP no requiere certificado y debe limitarse a redes locales confiables.
-- Permiso de lectura y escritura para el Application Pool de IIS sobre el directorio `storage`.
-- Para automatización, la cuenta que ejecuta la tarea programada necesita los mismos permisos sobre `storage` y acceso de red a impresoras y GLPI.
-
-### Permisos en GLPI
-
-El usuario técnico de la API necesita permisos para consultar y actualizar el activo `Printer`, leer y mantener `PrinterLog` y `Printer_CartridgeInfo`, y acceder a las operaciones de catálogo que se habiliten. Para crear y cerrar tickets automáticos requiere crear, leer y actualizar `Ticket`, crear relaciones `Item_Ticket` y leer el activo `Printer`. La integración vuelve a consultar el ticket inmediatamente antes del cierre para detectar cambios de estado ya guardados; no obstante, la lectura y el `PUT` no forman una operación atómica, por lo que un cambio concurrente posterior a la lectura todavía puede competir con el cierre. La creación automática de modelos requiere permisos de lectura y, cuando se habilita, de creación sobre fabricantes, modelos y compatibilidades.
-
-Los permisos efectivos dependen de perfiles, entidades y reglas de acceso de la instalación. La prueba de conexión verifica autenticación y lectura básica; no sustituye la validación de todos los permisos de escritura de cada función.
-
-## Instalación en IIS
-
-1. Extrae el proyecto en una carpeta fuera del directorio público de IIS, por ejemplo `D:\WebApps\smnp-printer`.
-2. Crea el sitio o aplicación IIS apuntando su **Physical Path** únicamente a `D:\WebApps\smnp-printer\public`. No publiques la raíz del proyecto: `app`, `database` y `storage` deben quedar fuera del web root.
-3. Configura el Application Pool para usar PHP mediante FastCGI.
-4. Habilita las extensiones PHP indicadas en **Requisitos** y reinicia el Application Pool.
-5. Concede permiso **Modify** al usuario del Application Pool sobre `D:\WebApps\smnp-printer\storage`.
-6. Publica el sitio por HTTPS cuando sea posible y limita su acceso a la red o usuarios administrativos autorizados. El sitio puede operar en HTTP dentro de una LAN aislada cuando no exista infraestructura de certificados.
-7. Abre el sitio. En la primera ejecución se solicita crear la cuenta administradora. Después registra los perfiles SNMP y las impresoras.
-
-La base local se crea automáticamente en `storage/printers.sqlite`. La clave de cifrado se conserva en `storage/.application-key`.
-
-## Configuración inicial
-
-### 1. Crear perfiles SNMP
-
-En **Configuración → Perfiles SNMP**, crea perfiles con la versión, comunidad o usuario, puerto, timeout y reintentos adecuados. Para SNMPv3, los parámetros deben coincidir con la configuración USM del agente. Asigna el perfil correcto a cada impresora.
-
-### 2. Registrar impresoras
-
-Captura la IP, un nombre identificable y su ubicación. Selecciona el perfil SNMP asignado. Ejecuta el diagnóstico y revisa la identidad, contadores, consumibles, métricas de red y mensajes del agente. Si una lectura no está disponible, comprueba el firmware, la versión SNMP, la comunidad/usuario y la vista MIB permitida.
-
-### 3. Configurar GLPI
-
-En **Configuración → GLPI**:
-
-1. Habilita la API REST nativa en GLPI y permite la autenticación mediante token externo.
-2. Configura la URL REST V1 usando HTTP o HTTPS, por ejemplo `http://glpi-servidor/glpi/api.php/v1` en una red local sin TLS o `http://glpi-servidor/glpi/api.php/v1` en una red local sin TLS o `https://glpi.ejemplo.com/api.php/v1` cuando haya HTTPS. En instalaciones con la ruta heredada también puede usarse `/apirest.php`. HTTP no cifra los tokens; úsalo únicamente en una red confiable.
-3. Captura el User Token del usuario técnico. Configura App-Token solo cuando el servidor GLPI lo requiera.
-4. Ejecuta **Probar conexión GLPI**. El resultado debe indicar que la autenticación y la lectura básica fueron correctas.
-5. Confirma que los activos de impresora ya existen en GLPI y que tienen serie; si se utilizará el mecanismo alternativo, prepara el campo `UUID` con la MAC validada del equipo.
-6. Sincroniza primero una impresora de prueba y revisa el resultado detallado antes de habilitar sincronizaciones masivas o programadas.
-
-### 4. Activar tareas automáticas
-
-La sincronización programada se habilita desde **Configuración → Sincronización automática con GLPI** y ofrece intervalos configurables (el predeterminado es 60 minutos). En Windows instala la tarea desde PowerShell como administrador:
-
-```powershell
-.\scripts\install-glpi-auto-sync-task.ps1
+```mermaid
+flowchart LR
+    P[Network printers] -->|SNMP GET / WALK| W[SMNP Printer web app]
+    W <--> DB[(Local SQLite)]
+    W -->|GLPI REST API V1| G[GLPI]
+    T[Windows Task Scheduler] -->|PHP CLI worker| S[Scheduled sync service]
+    S --> W
 ```
 
-Si `php.exe` no está en el PATH del sistema:
+Manual, bulk and scheduled synchronization use the same registered-printer synchronization logic and GLPI configuration. A shared lock prevents overlapping operations from writing the same local state concurrently.
+
+### SNMP monitoring
+
+- Create multiple named profiles and assign a profile independently to each printer.
+- Use SNMPv1 or SNMPv2c read-only communities, or SNMPv3 with <code>noAuthNoPriv</code>, <code>authNoPriv</code> or <code>authPriv</code>.
+- Query standard Printer-MIB values and supported manufacturer extensions.
+- Display the raw values and OIDs used to interpret counters, supply levels, network interfaces and device identity.
+- Preserve unknown or unsupported values as unavailable. Missing values and Printer-MIB negative sentinels are not converted into invented zeroes or percentages.
+- Keep page counts, print counts, copy/scan/fax counters and component-life metrics separate unless their documented semantics establish that they are equivalent.
+
+SNMP monitoring is read-only. The application does not issue SNMP SET operations, reset counters, reboot printers or change device settings.
+
+### Native GLPI integration
+
+SMNP Printer uses **GLPI REST API V1 only**. Depending on the GLPI installation, the configured endpoint normally ends in <code>/api.php/v1</code>; older installations may expose <code>/apirest.php</code>.
+
+| Native GLPI resource | Purpose |
+|---|---|
+| <code>Printer</code> | Locate and re-verify an existing printer asset; update the current cumulative counter when its source is valid. |
+| <code>PrinterLog</code> | Create or update the native daily counter-history point. |
+| <code>Printer_CartridgeInfo</code> | Synchronize measurable cartridge and consumable properties. |
+| <code>Manufacturer</code>, <code>CartridgeItem</code> and compatibility resources | Search the native cartridge catalogue and optionally create supported catalogue models and compatibility records. |
+| <code>Ticket</code> and <code>Item_Ticket</code> | Create, associate, verify and update automatic tickets for supported alert episodes. |
+
+#### Asset identity and write safeguards
+
+1. A valid serial number reported by the printer is the primary identity.
+2. If the serial is unavailable, a MAC address may be used only when it can be tied to exactly one SNMP interface whose IP matches the printer's configured IP.
+3. That MAC is compared with the existing native <code>Printer.uuid</code> value. The application does not write or change the UUID.
+4. The search must return one unambiguous asset. The application then reads the individual Printer record again and verifies its identity before writing.
+
+If identity cannot be verified, the application fails closed for that asset. It does not create GLPI printers or overwrite the asset's name, serial number, UUID, model, manufacturer, location or status.
+
+#### Counters, PrinterLog and consumables
+
+- The current counter is updated only from a cumulative metric with a verified meaning and unit.
+- The daily PrinterLog point uses GLPI's date, not the IIS server's local calendar date.
+- Independent counters are not added together. Scanner, copier, fax, duplex, label and component-life metrics remain separate unless an explicit mapping is documented and tested.
+- Consumable percentages are sent only when the device reports a percentage or when a valid level and capacity make the calculation meaningful.
+- Unknown, missing and negative sentinel values are not written as fabricated percentages.
+- Existing cartridge inventory is not installed, consumed or adjusted by this application.
+
+Native GLPI PrinterLog charts remain GLPI's responsibility. SMNP Printer supplies native data; it does not install a GLPI chart plugin or modify GLPI core files.
+
+### Automatic synchronization and alerts
+
+Automatic features are optional and are evaluated during the existing synchronization cycle. They do not create a separate SNMP polling service.
+
+**Scheduled synchronization**
+
+- The default interval is 60 minutes.
+- Available intervals are 15, 30, 60, 120, 240, 480 and 1,440 minutes.
+- The Windows task starts the PHP CLI worker every minute; the worker checks the saved interval and runs only when the next cycle is due.
+- Only enabled printers are included. A failure on one printer does not prevent the remaining active printers from being processed.
+
+**Consumable alerts**
+
+- Disabled by default.
+- Default activation threshold: 15% remaining; configurable from 1% to 99%.
+- Default recovery threshold: 25% remaining; configurable from 1% to 100% and required to be higher than the activation threshold.
+- Printer-MIB class-4 receptacles are treated as **free space remaining**, not as the amount of waste already collected.
+- A single alert episode does not create repeated tickets. When recovery is reached, the tracked ticket is closed only after its state and exact Item_Ticket relationship to the mapped printer have been verified.
+- GLPI status 5 is reported as **solved**; status 6 is reported as **closed**. A confirmed close is not sent repeatedly if a technician later reopens the ticket.
+- Pending ticket association or closure outcomes remain visible and are retried under the documented recovery rules.
+
+Each printer has an independent switch that controls the **creation of new consumable tickets**. Turning that switch off does not stop SNMP polling, GLPI telemetry synchronization or recovery processing, and it does not prevent the closure of an existing ticket.
+
+**SNMP-unreachable alerts**
+
+- Disabled by default.
+- Default threshold: 3 consecutive synchronization failures; configurable from 1 to 20.
+- A ticket is created only when a previous successful GLPI synchronization has saved the printer's GLPI asset ID and the asset can still be verified.
+- The ticket is associated through Item_Ticket. When SNMP responds again, the local failure counter resets; the existing unreachable ticket is not automatically closed.
+
+A timeout does not prove that a printer is powered off. It can also indicate a wrong SNMP community or user, a blocked UDP port, a network issue or a temporary loss of connectivity.
+
+## Requirements
+
+### Application server
+
+| Requirement | Notes |
+|---|---|
+| Windows Server and IIS | Documented production deployment model. |
+| PHP FastCGI | Configure the IIS Application Pool to use the intended PHP runtime and php.ini. |
+| PHP extensions | Enable <code>curl</code>, <code>mbstring</code>, <code>pdo_sqlite</code>, <code>sqlite3</code> and <code>snmp</code>. |
+| Cryptography | Enable Sodium or OpenSSL for authenticated encryption of stored secrets. |
+| Password hashing | Argon2id support must be available through PHP's password hashing implementation. |
+| Net-SNMP | Required by the PHP SNMP extension; supported SNMPv3 algorithms depend on the installed Net-SNMP build. |
+| PHP CLI | The same required extensions must be enabled in CLI PHP when scheduled synchronization is used. |
+
+The CI workflow currently validates the application with the latest stable PHP 8.6 runtime. Confirm the actual FastCGI and CLI versions independently; IIS and the command line can load different php.ini files.
+
+No Composer installation, PHP vendor directory, Node.js runtime or external JavaScript package installation is required to run the application.
+
+### Network connectivity
+
+- From the application server to each printer: the configured SNMP port, normally UDP 161.
+- From the application server to GLPI: the configured HTTP or HTTPS endpoint.
+- For HTTPS, use a certificate chain trusted by the PHP/cURL runtime. Certificate and hostname verification must remain enabled.
+- Give the IIS Application Pool identity Modify access to the application's <code>storage</code> directory.
+- The Windows scheduled-task identity needs the same storage access and network reachability to printers and GLPI.
+
+### GLPI permissions
+
+Use a dedicated GLPI API account with the permissions required by the features you enable.
+
+| Resource | Required access |
+|---|---|
+| <code>Printer</code> | Read and update the existing printer asset. |
+| <code>PrinterLog</code> | Read and create/update daily history records. |
+| <code>Printer_CartridgeInfo</code> | Read and create/update consumable properties. |
+| Cartridge catalogue resources | Read access for lookup; create access only when automatic catalogue creation is enabled. |
+| <code>Ticket</code> | Create, read and update when automatic tickets are enabled. |
+| <code>Item_Ticket</code> | Create and verify the printer-to-ticket relation when automatic tickets are enabled. |
+
+Effective permissions depend on GLPI profiles, entities and access rules. A successful connection test proves only the connectivity and read operations it performs; it does not validate every write permission.
+
+## Installation
+
+### Deployment package
+
+The package workflow builds a versioned ZIP containing the application files, operator documentation and the README logo. Run the [Package SMNP Printer workflow](https://github.com/monta990/smnp-printer/actions/workflows/package.yml) and download its deployment artifact.
+
+The package is intended to be extracted as one application directory. Do not copy the project root into the IIS public web root.
+
+### Manual deployment
+
+1. Clone the repository or extract the deployment ZIP into a directory outside the public IIS tree, for example:
+
+   ```powershell
+   D:\WebApps\smnp-printer
+   ```
+
+2. Create an IIS site or application whose **Physical Path** points only to the application's <code>public</code> directory:
+
+   ```text
+   D:\WebApps\smnp-printer\public
+   ```
+
+3. Configure the IIS Application Pool to use PHP through FastCGI.
+4. Enable the required PHP extensions in the php.ini used by FastCGI and recycle the Application Pool.
+5. Grant the Application Pool identity Modify permission on:
+
+   ```text
+   D:\WebApps\smnp-printer\storage
+   ```
+
+6. Prefer HTTPS and restrict access to trusted administrators or management networks.
+7. Open the site. On the first launch, the application prompts you to create the administrator account.
+8. Create SNMP profiles, register printers and configure the GLPI connection.
+
+The local database and encryption key are created automatically in <code>storage</code> when the application initializes.
+
+## Initial configuration
+
+### 1. Create SNMP profiles
+
+Open **SNMP Profiles** and create one or more profiles.
+
+| Protocol | Configuration |
+|---|---|
+| SNMPv1 | Read-only community, UDP port, timeout and retries. |
+| SNMPv2c | Read-only community, UDP port, timeout and retries. |
+| SNMPv3 | Security name, security level, authentication and privacy settings, and optional Context Name / Context Engine ID. |
+
+Save and test a profile before assigning it to printers. Testing a temporary or saved profile does not replace the profile assigned to the printer.
+
+### 2. Register printers
+
+Add each printer with its name, IP address, location and assigned SNMP profile. Use the diagnostic action to confirm that the device responds and to inspect the values exposed by its firmware.
+
+Only enabled printers are included in global and scheduled synchronization.
+
+### 3. Configure GLPI
+
+Open **Configuration → GLPI** and provide:
+
+- The GLPI REST API V1 base URL.
+- A GLPI User Token.
+- An optional App-Token when required by the GLPI instance.
+- The required account permissions for the synchronization features you plan to enable.
+
+Run the connection diagnostic before the first write. Confirm that the printer assets already exist in GLPI and that serial numbers, or the supported MAC-to-UUID fallback, match the physical devices.
+
+The application never creates missing Printer assets automatically.
+
+### 4. Configure the cartridge catalogue
+
+Model lookup and compatibility linking can be enabled independently from automatic model creation. Automatic creation is disabled by default and is limited to supported, identifiable cartridge references reported by the device.
+
+This feature manages catalogue models and compatibilities only. It does not create physical cartridge units or change stock.
+
+### 5. Enable alerts and scheduled synchronization
+
+Start with manual single-printer synchronization and review the resulting GLPI values. Then enable the desired automatic features from **Configuration → GLPI**.
+
+To install the Windows scheduled task, open an elevated PowerShell session in the application directory and run:
 
 ```powershell
-.\scripts\install-glpi-auto-sync-task.ps1 -PhpPath "D:\PHP\php.exe"
+.\scripts\install-glpi-auto-sync-task.ps1 -PhpPath "C:\PHP\php.exe"
 ```
 
-La tarea `SMNP Printer - GLPI Auto Sync` se ejecuta cada minuto y el worker consulta SQLite para decidir si ya venció el intervalo configurado. Para retirar la tarea:
+The task runs as **SYSTEM** and invokes the PHP CLI worker every minute. The worker uses the interval saved in the application settings and skips runs that are not due. Verify that the task identity can read/write <code>storage</code> and reach the required printers and GLPI endpoint.
+
+To remove the scheduled task:
 
 ```powershell
 .\scripts\uninstall-glpi-auto-sync-task.ps1
 ```
 
-## Actualización y conservación de datos
+Removing the task does not delete the application, its SQLite database or its settings.
 
-Antes de sustituir archivos:
+## Upgrade and data preservation
 
-1. Realiza una copia de seguridad de todo el directorio `storage`.
-2. Despliega los directorios `app`, `database` y `public`, además de los archivos de documentación y configuración que correspondan a la entrega.
-3. **No reemplaces `storage`**. Conserva `storage/printers.sqlite` y `storage/.application-key`; también conserva los archivos SQLite auxiliares si hay operaciones activas. No borres ni regeneres la clave para resolver errores de credenciales.
-4. Verifica los permisos de escritura y recicla el Application Pool.
-5. Al iniciar la aplicación, las migraciones pendientes se aplican automáticamente. Consulta **Configuración → Información de la aplicación** para revisar el esquema y el historial de migraciones.
+**Back up the complete <code>storage</code> directory before every upgrade.**
 
-Las migraciones locales no eliminan los activos, históricos, consumibles ni catálogos almacenados en GLPI. Para retirar versiones antiguas de esta aplicación, conserva primero el respaldo de `storage`.
+1. Stop or pause scheduled synchronization while replacing application files.
+2. Copy the existing <code>storage</code> directory to a protected backup location.
+3. Deploy the new application files. Do not overwrite or delete the existing <code>storage</code> directory.
+4. Preserve <code>storage/printers.sqlite</code>, <code>storage/.application-key</code> and any active SQLite WAL/SHM files.
+5. Confirm the IIS Application Pool identity still has Modify access to <code>storage</code>.
+6. Recycle the Application Pool and open the application. Pending database migrations are applied automatically.
+7. Check **Configuration → Application Information** for the database schema, migration history and runtime details.
+8. Resume scheduled synchronization after checking the upgrade notes and confirming the intended alert settings.
 
-## Datos y seguridad
+### Important: review historical consumable tickets before enabling recovery closure
 
-- Las contraseñas de las cuentas se almacenan mediante Argon2id.
-- Comunidades SNMP, frases SNMPv3, User Token y App-Token se cifran antes de guardarse en SQLite usando Sodium o AES-256-GCM de OpenSSL.
-- `storage/.application-key` es necesaria para descifrar las credenciales. Resguárdala cifrada, limita sus ACL NTFS y mantenla junto con el respaldo de la base SQLite.
-- Protección CSRF, cookies de sesión `HttpOnly`/`SameSite`, expiración por inactividad y bloqueo temporal tras intentos fallidos.
-- Los diagnósticos y reportes no deben mostrar credenciales ni frases secretas.
-- Las consultas de impresora son de solo lectura. La sincronización GLPI realiza únicamente las escrituras descritas en esta documentación sobre recursos nativos autorizados.
-- Prefiere HTTPS y limita el acceso por red/perfil de IIS. En entornos locales sin certificados puede utilizarse HTTP, considerando que las sesiones del navegador y los datos no estarán cifrados en tránsito.
+A release that reconciles older recovered consumable episodes may close an open GLPI ticket on the first synchronization whose live SNMP reading reaches the configured recovery threshold. The local historical state may not record whether a technician intentionally left that ticket open or reopened it.
 
-## Base de datos y archivos importantes
+Before deploying such an update, pause the Windows scheduled task or temporarily disable global consumable alerts. Review the affected historical tickets, deploy and validate the application, then resume the selected automation.
 
-| Ruta | Contenido |
+The per-printer ticket-creation switch controls new ticket creation; it does **not** disable recovery processing or the closure of an existing ticket.
+
+For an older alert row with no saved GLPI asset binding, a cached linked flag is not sufficient proof of ownership. The application requires GLPI to confirm the exact existing Item_Ticket relation to the current Printer and will not create a retroactive relation when the original asset is unknown. If the original asset binding is saved and matches the current Printer, the application can repair a missing relation, verify it and continue with closure.
+
+Database migrations are versioned and applied automatically. Do not edit a migration that has already been applied to an installation, and do not roll back application files to a version that cannot understand the current database schema.
+
+## Security and data protection
+
+- **Password storage:** administrator passwords are hashed with Argon2id.
+- **Secret storage:** SNMP communities, SNMPv3 passphrases and GLPI tokens are encrypted in SQLite using Sodium or AES-256-GCM through OpenSSL.
+- **Encryption key:** <code>storage/.application-key</code> is required to decrypt saved credentials. Back it up securely with the database and restrict its NTFS ACLs.
+- **Web root:** only <code>public</code> should be exposed by IIS. Never publish <code>app</code>, <code>database</code> or <code>storage</code>.
+- **Web sessions:** the application uses CSRF protection, secure session settings, inactivity expiry and login throttling.
+- **SNMP:** printer queries are read-only.
+- **GLPI writes:** only documented native resources are written, after identity checks; successful writes are read back where the resource supports verification.
+- **Transport:** prefer HTTPS. HTTP is accepted for isolated trusted LAN deployments, but GLPI tokens and session data are not encrypted in transit over HTTP.
+- **Diagnostics:** communities, tokens and passphrases must not be included in exported diagnostics or shared logs.
+
+The encryption key is not interchangeable between installations. Restoring the SQLite database without its matching key will make previously encrypted credentials unreadable. Never delete or regenerate the key as a troubleshooting shortcut.
+
+## Application data and repository layout
+
+| Path | Purpose |
 |---|---|
-| `public/` | Punto de entrada web, recursos de interfaz y configuración IIS. Es el único directorio que debe publicarse. |
-| `app/` | Lógica de aplicación, seguridad, integración SNMP y comunicación con GLPI. |
-| `database/migrations/` | Migraciones SQLite versionadas. |
-| `bin/glpi-auto-sync.php` | Worker CLI para sincronización programada. |
-| `scripts/` | Instalación y retirada de la tarea programada de Windows. |
-| `storage/printers.sqlite` | Inventario local, ajustes, perfiles, diagnósticos, historial y estados de automatización. |
-| `storage/.application-key` | Clave local de cifrado de credenciales. Debe respaldarse y protegerse. |
-| `tests/` | Pruebas de regresión y validaciones automatizadas. |
+| <code>public/</code> | IIS web root, front controller and local UI assets. |
+| <code>app/</code> | Application services, authentication, SNMP and GLPI integration logic. |
+| <code>database/migrations/</code> | Ordered, checksum-verified SQLite schema migrations. |
+| <code>bin/glpi-auto-sync.php</code> | CLI worker used by scheduled synchronization. |
+| <code>scripts/</code> | Windows Task Scheduler install/uninstall scripts. |
+| <code>storage/printers.sqlite</code> | Local printer inventory, settings, profiles, diagnostic history and automation state. |
+| <code>storage/.application-key</code> | Local encryption key for stored credentials. |
+| <code>tests/</code> | PHP and JavaScript regression tests. |
+| <code>logo.png</code> | Project logo used by this README and deployment documentation. |
 
-El esquema SQLite se administra mediante migraciones. Las migraciones aplicadas se registran y verifican por checksum; no edites migraciones que ya se hayan ejecutado en una instalación.
+Include the entire <code>storage</code> directory in the site's encrypted backup plan. The deployment ZIP contains only <code>storage/README.txt</code>, not a live database or encryption key.
 
-## Diagnóstico y soporte
+## Troubleshooting
 
-- Para fallos SNMP, copia el diagnóstico de la impresora desde la aplicación. Incluye OID, datos publicados y errores de lectura, pero no las comunidades ni claves.
-- Para errores GLPI, consulta el diagnóstico de conexión y el historial de sincronización, incluido el detalle por campo/operación.
-- Para sincronización programada, revisa **Historial de ejecuciones automáticas**, el registro de tareas de Windows y el log de PHP/IIS.
-- Revisa [VALIDATION.md](VALIDATION.md) para conocer qué pruebas se ejecutaron en la entrega y qué escenarios quedaron fuera del entorno de validación.
-- Consulta [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md) para las reglas obligatorias al modificar el proyecto.
+| Symptom | What to check |
+|---|---|
+| The application cannot create or open SQLite | Confirm that the IIS Application Pool can write to <code>storage</code> and that the intended PHP runtime has <code>pdo_sqlite</code> and <code>sqlite3</code> enabled. |
+| SNMP tests time out | Verify the printer IP, SNMP version, read-only community or SNMPv3 credentials, UDP port, firewall rules, timeout and retries. |
+| SNMP works in a terminal but not in IIS | Compare the PHP versions, php.ini files, loaded extensions and Net-SNMP configuration used by FastCGI and CLI. |
+| A GLPI connection test fails | Check the REST V1 endpoint, User Token, optional App-Token, DNS, TLS trust and GLPI API availability. |
+| A printer is not matched in GLPI | Verify its exact serial number. When serial is unavailable, inspect the interface IP/MAC diagnostic and the existing GLPI Printer UUID. |
+| A GLPI write is skipped | Review the diagnostic identity checks and the API account's effective profile/entity permissions. |
+| Scheduled synchronization does not run | Review the Windows task history, task identity, PHP CLI path, CLI extensions, saved interval and the application's automatic-run history. |
+| Stored credentials cannot be decrypted | Restore the matching <code>storage/.application-key</code> from the same protected backup as the SQLite database. |
+
+For SNMP issues, use the per-printer diagnostic and inspect the reported OIDs and raw values. For GLPI issues, review the connection diagnostic and the per-printer synchronization history.
+
+## Development and validation
+
+Run the regression suite from a PHP CLI environment with the required extensions:
+
+```bash
+bash tests/run-php-tests.sh
+bash tests/run-mocked-snmp-tests.sh
+node --check public/assets/app.js
+```
+
+Build and inspect the deployment ZIP locally:
+
+```bash
+bash .github/scripts/build-package.sh dist
+```
+
+GitHub Actions validates PHP syntax and the PHP 8.6 regression suites, mocked SNMP behavior, browser JavaScript checks and package/repository hygiene. The package workflow builds the deployment ZIP as an artifact.
+
+Source-level tests and mocked SNMP responses do not replace a live deployment check. Before production rollout, validate the GLPI account permissions and exercise synchronization with a non-critical printer.
+
+Project maintenance documents:
+
+- [Changelog](CHANGELOG.md)
+- [Validation notes](VALIDATION.md)
+- [Development rules](DEVELOPMENT_RULES.md)
+- [Current handoff](HANDOFF.md)
+
+---
+
+<p align="center">
+  <strong>SMNP Printer</strong><br>
+  <sub>Printer monitoring with verified native GLPI telemetry.</sub>
+</p>
