@@ -343,11 +343,16 @@ For SNMP issues, use the per-printer diagnostic and inspect the reported OIDs an
 
 ## Development and validation
 
-Run the regression suite from a PHP CLI environment with the required extensions:
+Run the native regression suite with a PHP CLI configuration that has `curl`, `mbstring`, `openssl`, `pdo_sqlite`, `sqlite3` and the native `snmp` extension enabled:
 
 ```bash
 bash tests/run-php-tests.sh
-bash tests/run-mocked-snmp-tests.sh
+```
+
+Run the mocked-SNMP suite with a **separate PHP CLI configuration** that keeps `curl`, `mbstring`, `openssl`, `pdo_sqlite` and `sqlite3` enabled but does not load the native `snmp` extension. For example, point `PHPRC` to a dedicated `php.ini` before invoking it:
+
+```bash
+PHPRC=/path/to/php-mocked.ini bash tests/run-mocked-snmp-tests.sh
 node --check public/assets/app.js
 ```
 
@@ -361,12 +366,12 @@ GitHub Actions validates PHP syntax and the PHP 8.6 regression suites, mocked SN
 
 Source-level tests and mocked SNMP responses do not replace a live deployment check. Before production rollout, validate the GLPI account permissions and exercise synchronization with a non-critical printer.
 
-Project maintenance documents:
+Project history and maintenance documents:
 
 - [Changelog](CHANGELOG.md)
-- [Validation notes](VALIDATION.md)
-- [Development rules](DEVELOPMENT_RULES.md)
-- [Current handoff](HANDOFF.md)
+- [Validation notes](https://github.com/monta990/smnp-printer/blob/main/VALIDATION.md)
+- [Development rules](https://github.com/monta990/smnp-printer/blob/main/DEVELOPMENT_RULES.md)
+- [Current handoff](https://github.com/monta990/smnp-printer/blob/main/HANDOFF.md)
 
 ---
 

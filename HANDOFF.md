@@ -1,8 +1,11 @@
-# HANDOFF — SMNP Printer 1.1.66
+# HANDOFF — SMNP Printer 1.1.67
 
-## Current handoff — 1.1.66
+## Current handoff — 1.1.67
 
-- Application version: 1.1.66. SQLite schema target remains 14; no migration is required.
+- Application version: 1.1.67. SQLite schema target remains 14; no migration is required.
+- A pending recovery that falls back below the activation threshold now reaches the ordinary previous-ticket status check. An open ticket is reused; a terminal ticket is cleared before a new low episode creates its own ticket.
+- A recovery follow-up only counts as present when it is public (`is_private=0`) and its stable episode reference is found. Follow-up lookup honors GLPI `range` pagination.
+- Settings permissions guidance lists ITILFollowup read/create. README documents separate PHP CLI configurations for native-SNMP and mocked-SNMP suites, and packaged maintenance links point to repository documents.
 - Before SMNP Printer closes an open consumable-recovery ticket, it adds a public ITILFollowup with the printer, installed consumable name and current SNMP percentage/meaning, then verifies that entry in the ticket timeline. Only after this verification does it send the close PUT.
 - If the note cannot be stored and verified, the ticket stays open and the state recovered_ticket_followup_pending retries. A stable episode reference avoids duplicates if GLPI committed the POST but the response was lost.
 - Already-closed historical tickets are not backfilled or otherwise changed. The GLPI API account needs ITILFollowup read and create permissions in addition to Ticket and Item_Ticket.
