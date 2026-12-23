@@ -22,10 +22,11 @@ $installTaskSource = file_get_contents($root . '/scripts/install-glpi-auto-sync-
 $assert(is_string($indexSource) && str_contains($indexSource, '<strong>SMNP Printer</strong>') && str_contains($indexSource, '<div class="brand-mark">SM</div>'), 'The application navigation and login branding must use the new product name/monogram.');
 $assert(
     is_string($readmeSource)
-    && str_starts_with($readmeSource, '# SMNP Printer')
-    && preg_match('/^\*\*Versión:\*\*/mi', $readmeSource) !== 1
+    && str_starts_with($readmeSource, '<p align="center">')
+    && str_contains($readmeSource, '<img src="logo.png"')
+    && preg_match('/^\\*\\*Versión:\\*\\*/mi', $readmeSource) !== 1
     && !str_contains($readmeSource, 'APP_VERSION'),
-    'The main documentation must present the product without embedding release metadata.'
+    'The main documentation must render the project logo first and remain independent of release metadata.'
 );
 $assert(is_string($installTaskSource) && str_contains($installTaskSource, '$TaskName = \'SMNP Printer - GLPI Auto Sync\''), 'The Windows task installer must use the new display name.');
 
