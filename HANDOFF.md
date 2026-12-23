@@ -1,8 +1,12 @@
-# HANDOFF — SMNP Printer 1.1.67
+# HANDOFF — SMNP Printer 1.1.68
 
-## Current handoff — 1.1.67
+## Current handoff — 1.1.68
 
-- Application version: 1.1.67. SQLite schema target remains 14; no migration is required.
+- Application version: 1.1.68. SQLite schema target is 15; migration 015 adds `snmp_profiles.itilcategories_id` with a zero default so existing SNMP profiles remain unchanged.
+- Automatic consumable and unreachable-printer tickets inherit requester from `Printer.users_id`, assigned technician from `Printer.users_id_tech`, and location from `Printer.locations_id` on the individually re-verified GLPI Printer asset.
+- Each SNMP profile can specify an ITIL category ID. A positive configured ID is written to `Ticket.itilcategories_id`; zero leaves GLPI's default category unchanged.
+- Ticket actors use GLPI REST V1's native `_users_id_requester` and `_users_id_assign` input fields. Missing asset actors/location are omitted rather than replaced with the API integration user or local location.
+- Shared prefill logic is used by both ticket flows and covered by `glpi-ticket-prefill-test.php`. Configure a category that exists and is available within the Printer asset's entity.
 - A pending recovery that falls back below the activation threshold now reaches the ordinary previous-ticket status check. An open ticket is reused; a terminal ticket is cleared before a new low episode creates its own ticket.
 - A recovery follow-up only counts as present when it is public (`is_private=0`) and its stable episode reference is found. Follow-up lookup honors GLPI `range` pagination.
 - Settings permissions guidance lists ITILFollowup read/create. README documents separate PHP CLI configurations for native-SNMP and mocked-SNMP suites, and packaged maintenance links point to repository documents.

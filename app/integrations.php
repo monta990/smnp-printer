@@ -173,20 +173,24 @@ function app_decrypt_secret(string $encrypted): string
 
 function app_snmp_profiles(PDO $db): array
 {
-    $rows = $db->query(<<<'SQL'
-        SELECT id, name, version, port, timeout, retries,
-               community_enc, security_name, security_level, auth_protocol,
-               auth_passphrase_enc, privacy_protocol, privacy_passphrase_enc,
-               context_name, context_engine_id
-        FROM snmp_profiles
-        ORDER BY name COLLATE NOCASE
-    SQL)->fetchAll();
+    $profileColumns = array_column($db->query('PRAGMA table_info(snmp_profiles)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    $ticketCategoryField = in_array('itilcategories_id', $profileColumns, true)
+        ? 'itilcategories_id'
+        : '0 AS itilcategories_id';
+    $rows = $db->query(
+        'SELECT id, name, version, port, timeout, retries, '
+        . 'community_enc, security_name, security_level, auth_protocol, '
+        . 'auth_passphrase_enc, privacy_protocol, privacy_passphrase_enc, '
+        . 'context_name, context_engine_id, ' . $ticketCategoryField
+        . ' FROM snmp_profiles ORDER BY name COLLATE NOCASE'
+    )->fetchAll();
 
     foreach ($rows as &$row) {
         $row['id'] = (int) $row['id'];
         $row['port'] = (int) $row['port'];
         $row['timeout'] = (int) $row['timeout'];
         $row['retries'] = (int) $row['retries'];
+        $row['itilcategories_id'] = max(0, (int) ($row['itilcategories_id'] ?? 0));
         $row['community_configured'] = (string) ($row['community_enc'] ?? '') !== '';
         $row['auth_passphrase_configured'] = (string) ($row['auth_passphrase_enc'] ?? '') !== '';
         $row['privacy_passphrase_configured'] = (string) ($row['privacy_passphrase_enc'] ?? '') !== '';
@@ -202,6 +206,63 @@ function app_snmp_profile(PDO $db, int $profileId): ?array
     $statement->execute([':id' => $profileId]);
     $profile = $statement->fetch();
     return is_array($profile) ? $profile : null;
+}
+
+/**
+ * Return the ITIL category configured by the SNMP profile assigned to a local printer.
+ * Older in-memory/test schemas without migration 015 safely resolve to no category.
+ */
+function app_glpi_profile_ticket_category(PDO $db, int $localPrinterId): int
+{
+    if ($localPrinterId < 1) {
+        return 0;
+    }
+
+    $printerColumns = array_column($db->query('PRAGMA table_info(printers)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    $profileColumns = array_column($db->query('PRAGMA table_info(snmp_profiles)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    if (!in_array('snmp_profile_id', $printerColumns, true)
+        || !in_array('itilcategories_id', $profileColumns, true)) {
+        return 0;
+    }
+
+    $statement = $db->prepare(<<<'SQL'
+        SELECT COALESCE(profile.itilcategories_id, 0)
+        FROM printers AS printer
+        LEFT JOIN snmp_profiles AS profile ON profile.id = printer.snmp_profile_id
+        WHERE printer.id = :printer_id
+        LIMIT 1
+    SQL);
+    $statement->execute([':printer_id' => $localPrinterId]);
+    $categoryId = $statement->fetchColumn();
+
+    return $categoryId === false ? 0 : max(0, (int) $categoryId);
+}
+
+/**
+ * Build native REST V1 Ticket fields from the already-verified GLPI Printer asset.
+ * Printer.users_id is the responsible requester; users_id_tech is the assigned technician.
+ */
+function app_glpi_ticket_prefill_fields(array $printerAsset, int $itilCategoryId = 0): array
+{
+    $fields = [];
+    $requesterId = filter_var($printerAsset['users_id'] ?? null, FILTER_VALIDATE_INT);
+    $technicianId = filter_var($printerAsset['users_id_tech'] ?? null, FILTER_VALIDATE_INT);
+    $locationId = filter_var($printerAsset['locations_id'] ?? null, FILTER_VALIDATE_INT);
+
+    if ($requesterId !== false && $requesterId !== null && $requesterId > 0) {
+        $fields['_users_id_requester'] = (int) $requesterId;
+    }
+    if ($technicianId !== false && $technicianId !== null && $technicianId > 0) {
+        $fields['_users_id_assign'] = (int) $technicianId;
+    }
+    if ($locationId !== false && $locationId !== null && $locationId > 0) {
+        $fields['locations_id'] = (int) $locationId;
+    }
+    if ($itilCategoryId > 0) {
+        $fields['itilcategories_id'] = $itilCategoryId;
+    }
+
+    return $fields;
 }
 
 function app_snmp_profile_diagnostic_config(PDO $db, ?int $profileId): ?array
@@ -7699,6 +7760,10 @@ function app_glpi_process_consumable_alerts(
         if ($entityId !== false && $entityId !== null && $entityId >= 0) {
             $ticketInput['entities_id'] = (int) $entityId;
         }
+        $ticketInput += app_glpi_ticket_prefill_fields(
+            $printerData,
+            app_glpi_profile_ticket_category($db, $localPrinterId)
+        );
         $ticketPayload = json_encode(['input' => $ticketInput], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
         try {
@@ -9439,6 +9504,10 @@ function app_glpi_create_unreachable_incident(
             'type' => 1, // Printer unreachable is an incident, not a service request.
             'urgency' => 3,
         ];
+        $input += app_glpi_ticket_prefill_fields(
+            $printerAsset,
+            max(0, (int) ($mapping['itilcategories_id'] ?? 0))
+        );
         if ($entityId !== false && $entityId !== null && $entityId >= 0) {
             $input['entities_id'] = (int) $entityId;
         }
@@ -9502,6 +9571,9 @@ function app_glpi_process_unreachable_alert(PDO $db, array $config, array $local
     $knownGlpiId = $mapping['glpi_printer_id'] ?? ($state['glpi_printer_id'] ?? null);
     if ($mapping === null && filter_var($knownGlpiId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false) {
         $mapping = ['glpi_printer_id' => (int) $knownGlpiId, 'serial' => '', 'identity_type' => '', 'identity_value' => ''];
+    }
+    if (is_array($mapping)) {
+        $mapping['itilcategories_id'] = app_glpi_profile_ticket_category($db, $localPrinterId);
     }
     $ticketId = isset($state['glpi_ticket_id']) && (int) $state['glpi_ticket_id'] > 0 ? (int) $state['glpi_ticket_id'] : null;
     $ticketLinked = !empty($state['glpi_ticket_linked']);
