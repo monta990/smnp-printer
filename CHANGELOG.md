@@ -4,6 +4,14 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 
 **Estado vigente en 1.1.61:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
 
+## 1.1.62 - 2026-12-23
+
+- Al recuperarse un consumible por encima de la histéresis (por ejemplo, al sustituir el tóner o la pieza que originó la alerta), se cierra el ticket GLPI registrado para ese episodio.
+- El cierre se limita al ID de ticket guardado para la pareja impresora/consumible y solo se intenta después de confirmar mediante GET que el ticket sigue accesible y que su relación nativa Item_Ticket apunta a esa misma impresora.
+- El estado se actualiza a cerrado mediante REST V1 y se vuelve a consultar con GET; solo se informa como cerrado cuando GLPI confirma el estado 6. Los tickets ya resueltos/cerrados no se modifican y los fallos de enlace/cierre quedan visibles como pendientes sin ocultar la recuperación de telemetría.
+- Se añadieron pruebas de cierre, confirmación por lectura posterior e idempotencia en sincronizaciones saludables repetidas.
+- Versión de aplicación: 1.1.62; esquema SQLite: 14 (sin migración).
+
 ## 1.1.61 - 2026-12-19
 
 - Se añadió una casilla independiente en el listado principal para habilitar o deshabilitar la creación automática de tickets por consumibles en cada impresora. La opción está activada por defecto para impresoras existentes y nuevas.
