@@ -90,7 +90,7 @@ $creatingMarkerPosition = is_int($payloadPosition)
     ? strpos($integration, "true, null, false, 'creating'", $payloadPosition)
     : false;
 $ticketPostPosition = is_int($creatingMarkerPosition)
-    ? strpos($integration, "$ticketResponse = $request($base . '/Ticket/'", $creatingMarkerPosition)
+    ? strpos($integration, '$ticketResponse = $request($base . \'/Ticket/\'', $creatingMarkerPosition)
     : false;
 $assert(is_int($prefillPosition)
     && is_int($payloadPosition)
