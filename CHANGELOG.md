@@ -2,7 +2,16 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.64:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.65:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.65 - 2026-12-23
+
+- La adopción de tickets heredados sin activo GLPI guardado ahora es de solo lectura: únicamente se adopta cuando ya existe una relación exacta `Item_Ticket`; no se crea un vínculo nuevo con una impresora cuya identidad original no puede probarse.
+- Los cierres pendientes se reintentan en la siguiente sincronización mientras la lectura permanezca por encima del umbral de activación, incluso si todavía está en la banda de histéresis y no ha vuelto a alcanzar el umbral de recuperación. La advertencia permanece visible hasta resolver el vínculo/cierre o iniciar un nuevo episodio bajo el umbral.
+- Antes del `PUT Ticket/{id}` se vuelve a leer el ticket para respetar un estado resuelto/cerrado que ya haya guardado un técnico. La lectura y escritura siguen sin ser atómicas: una modificación que ocurra después de la lectura final puede competir con el cierre.
+- Se documentan el permiso de actualización de `Ticket`, la condición de lectura para el cierre retroactivo y la excepción del umbral de activación 100%.
+- Se corrige el mínimo HTML del umbral de recuperación para no bloquear combinaciones válidas al cambiar el umbral de alerta.
+- Versión de aplicación: 1.1.65; esquema SQLite: 14 (sin migración).
 
 ## 1.1.64 - 2026-12-23
 

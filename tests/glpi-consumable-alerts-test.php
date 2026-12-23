@@ -27,6 +27,7 @@ alert_check(is_string($integrationSource) && str_contains($integrationSource, "a
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "remaining_space"), 'Canon MF1538C II waste-toner free space must be represented separately from receptacle fill.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'exclusivamente GLPI REST API V1'), 'Settings must display the REST V1-only integration.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'glpi_consumable_alert_recovery_threshold'), 'Settings must expose the consumable recovery threshold.');
+alert_check(is_string($settingsSource) && preg_match('/name="glpi_consumable_alert_recovery_threshold" min="1"/', $settingsSource) === 1, 'The recovery threshold browser minimum must remain stable when the trigger changes.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "'consumable_alert_recovery_threshold'"), 'GLPI sync configuration must carry the configurable recovery threshold.');
 alert_check(is_string($migrationSource) && str_contains($migrationSource, 'glpi_consumable_alert_state'), 'The migration must create local alert state.');
 
@@ -95,13 +96,18 @@ $ticketShouldFail = false;
 $ticketPutShouldFail = false;
 $ticketPutAfterStatus = null;
 $ticketPutThrowsAfterApply = false;
+$ticketStatusAfterRelationRead = null;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$ticketPutShouldFail, &$ticketPutAfterStatus, &$ticketPutThrowsAfterApply, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$ticketPutShouldFail, &$ticketPutAfterStatus, &$ticketPutThrowsAfterApply, &$ticketStatusAfterRelationRead, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
         $rows = array_values(array_filter($itemTicketRelations, static fn (array $row): bool => (int) ($row['tickets_id'] ?? 0) === $ticketId));
         $json = ['totalcount' => count($rows), 'data' => $rows];
+        if ($ticketStatusAfterRelationRead !== null) {
+            $ticketStatus = $ticketStatusAfterRelationRead;
+            $ticketStatusAfterRelationRead = null;
+        }
         return ['status' => 200, 'body' => json_encode($json), 'json' => $json];
     }
     if ($method === 'POST' && str_ends_with($url, '/Ticket/')) {
@@ -375,8 +381,8 @@ alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_close_
 alert_check(is_array($pendingState) && ($pendingState['status'] ?? '') === 'recovered_ticket_close_pending', 'A rejected close must persist the retryable pending state.');
 alert_check((int) ($result['failures'] ?? 0) === 1, 'A failed close due on the recovery transition must count as a failure.');
 $requestLog = [];
-$result = app_glpi_process_consumable_alerts($db, $config, $supply(35), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A later healthy sync must retry and complete a pending ticket close.');
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(20), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A pending close must retry when the reading is above the alert trigger even if it is still below the recovery threshold.');
 $retryCloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
 alert_check(count($retryCloseCalls) === 1, 'A pending close must be retried exactly once on the next sync.');
 
@@ -425,6 +431,30 @@ $result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printer
 $solvedPutCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_solved', 'A status-5 ticket must be classified as solved, not closed.');
 alert_check($solvedPutCalls === [] && (int) ($result['failures'] ?? 0) === 0, 'An already solved ticket must not be modified or fail because of an unrelated Item_Ticket link.');
+
+// A technician may solve the ticket after the first GET but before the close
+// helper's final read. The fresh read must respect that saved status.
+$concurrentTicketId = 1778;
+$itemTicketRelations[] = ['id' => 17780, 'tickets_id' => $concurrentTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
+    $concurrentTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
+);
+$ticketStatus = 2;
+$ticketStatusAfterRelationRead = 5;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$concurrentPuts = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $concurrentTicketId)
+));
+$concurrentTicketReads = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'GET' && str_ends_with($call['url'], '/Ticket/' . $concurrentTicketId)
+));
+alert_check($concurrentPuts === [], 'A ticket solved after its first GET but before the final pre-close GET must not be overwritten to status 6.');
+alert_check(count($concurrentTicketReads) >= 2, 'The close flow must re-read the Ticket immediately before the PUT.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_solved', 'The concurrent technician update must be recorded as solved, not closed.');
 
 // If the prior ticket is still open, reuse it rather than opening another one.
 $ticketStatus = 2;
@@ -600,6 +630,11 @@ alert_check(
         && (int) ($threshold100Result['ticket_id'] ?? 0) > 0,
     'A 100% trigger must create a ticket with a verified ID; result=' . json_encode($threshold100Result)
 );
+$requestLog = [];
+$result100Repeat = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$threshold100State = app_glpi_consumable_alert_state($threshold100Db, 6, app_glpi_consumable_alert_key($supply(100)[0]));
+$threshold100Puts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT'));
+alert_check($threshold100Puts === [] && is_array($threshold100State) && (int) $threshold100State['is_low'] === 1, 'A 100% trigger cannot rearm because a reading cannot exceed the activation threshold.');
 
 // Legacy migration rows have no glpi_printer_id. Keep an ambiguous creation
 // marker active and never POST another Ticket just because migration 013 bound
@@ -637,6 +672,8 @@ app_glpi_store_consumable_alert_state(
     '2026-12-15 10:00:00', null, false, null
 );
 $db->exec("UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 1 AND consumable_key = " . $db->quote($legacyLinkedKey));
+// This historical ticket is deliberately open; preceding scenarios exercise terminal states.
+$ticketStatus = 2;
 $beforeLegacyLinkedTickets = $ticketCreates;
 $beforeLegacyLinkedRelations = $itemTicketCreates;
 $legacyLinkedResult = app_glpi_process_consumable_alerts(
@@ -650,6 +687,40 @@ $legacyLinkedState = app_glpi_consumable_alert_state($db, 1, $legacyLinkedKey);
 alert_check(is_array($legacyLinkedState) && (int) ($legacyLinkedState['glpi_printer_id'] ?? 0) === 55
     && (int) ($legacyLinkedState['glpi_ticket_id'] ?? 0) === $legacyLinkedTicket,
     'Adoption must persist both the exact GLPI asset binding and the original ticket ID.');
+
+// An unbound legacy active-low ticket with no existing exact relation must never
+// be attached to the newly mapped asset during adoption.
+$legacyUnlinkedSupply = [[
+    'index' => '7.1.9',
+    'type' => 3,
+    'class' => 3,
+    'description' => 'Legacy Unlinked Toner',
+    'colorant' => 'black',
+    'percentage' => 10,
+]];
+$legacyUnlinkedKey = app_glpi_consumable_alert_key($legacyUnlinkedSupply[0]);
+$legacyUnlinkedTicket = 1888;
+app_glpi_store_consumable_alert_state(
+    $db, 2, $legacyUnlinkedKey, 'Legacy Unlinked Toner', 10, 15, true,
+    $legacyUnlinkedTicket, false, 'created_link_pending', 'Legacy relation not verified',
+    '2026-12-15 11:00:00', null, false, null
+);
+$db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 2 AND consumable_key = ' . $db->quote($legacyUnlinkedKey));
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts(
+    $db, $config, $legacyUnlinkedSupply, $printerData, $printerTwo, 2, 56,
+    'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport
+);
+$unsafeLegacyAdoptionWrites = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT'
+        || ($call['method'] === 'POST' && str_ends_with($call['url'], '/Item_Ticket/'))
+));
+$legacyUnlinkedState = app_glpi_consumable_alert_state($db, 2, $legacyUnlinkedKey);
+alert_check($unsafeLegacyAdoptionWrites === [], 'An unbound low-alert legacy ticket without an exact relation must not be closed or linked to the current asset.');
+alert_check(($result['results'][0]['status'] ?? '') === 'existing_ticket_link_pending', 'An unbound low-alert legacy ticket without an exact relation must remain visibly pending.');
+alert_check(is_array($legacyUnlinkedState) && ($legacyUnlinkedState['glpi_printer_id'] ?? null) === null, 'Read-only legacy adoption must preserve the unknown original asset binding.');
 
 // A definitive 4xx rejection can be retried on the next ordinary sync after permissions are fixed.
 $expectedTicketPercentage = 10;

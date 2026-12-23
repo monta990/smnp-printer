@@ -1,8 +1,12 @@
-# HANDOFF — SMNP Printer 1.1.64
+# HANDOFF — SMNP Printer 1.1.65
 
-## Current handoff — 1.1.64
+## Current handoff — 1.1.65
 
-- Application version: 1.1.64. SQLite schema target remains 14; no migration is required.
+- Application version: 1.1.65. SQLite schema target remains 14; no migration is required.
+- Adoption of an unbound historical ticket is read-only: it requires an already-existing exact Item_Ticket relation to the currently mapped Printer. No relation is created when the original GLPI asset cannot be proven; the row remains unbound and visibly pending.
+- Persisted recovered-ticket closure/link pending states retry while the current reading remains above the alert trigger, including the hysteresis band below the recovery threshold. When the reading falls back to or below the trigger, the normal low-alert path takes over.
+- The ticket is re-read immediately before the close PUT, so an operator status change already saved before that read is respected. GET plus PUT is not atomic; a technician update after the final GET can still race with the close and must be verified in GLPI's ticket history.
+- The recovery threshold input uses a stable minimum of 1; server-side validation still enforces the required relationship with the trigger. A 100% alert trigger cannot rearm because no reading can be greater than 100%; operators must choose a lower trigger.
 - Historical rows already marked is_low=0 / status=recovered are reconciled on the next normal sync when the live reading meets the configured recovery threshold. An existing open ticket is closed only after its current Ticket state and exact Item_Ticket association to the mapped GLPI Printer are verified.
 - For an older row with no saved GLPI asset binding, retroactive closure is allowed only when GLPI already proves the exact Item_Ticket relation to the current Printer. The application does not create a new historical relation when the original asset is unknown; it leaves the episode as recovered_link_pending.
 - The real Canon imageFORCE 1643/P case (T06 Black, 99% remaining, GLPI ticket #1597, Printer #7) is covered by regression tests.

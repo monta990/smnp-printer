@@ -74,7 +74,7 @@ SMNP Printer trabaja con objetos y recursos nativos:
 | `PrinterLog` | Crear o actualizar el punto histórico diario de contadores acumulados. |
 | `Printer_CartridgeInfo` | Sincronizar las propiedades de consumibles mostradas en la pestaña Cartuchos. |
 | `Manufacturer`, `CartridgeItem` y compatibilidades | Consultar el catálogo de modelos de cartucho y gestionar altas identificables cuando se habilita la opción correspondiente. |
-| `Ticket` y `Item_Ticket` | Crear solicitudes/incidencias automáticas y relacionarlas con el activo de impresora. |
+| `Ticket` y `Item_Ticket` | Crear, leer y actualizar tickets automáticos; crear relaciones con el activo de impresora. |
 
 #### Cómo identifica el activo
 
@@ -123,13 +123,13 @@ Las automatizaciones son opcionales y están desactivadas por defecto. Se evalú
 **Alertas de consumibles**
 
 - Umbral de activación predeterminado: 15% de vida restante; configurable entre 1% y 100% desde Configuración → GLPI.
-- Umbral de recuperación predeterminado: 25% de vida restante; también configurable. Para umbrales de activación inferiores a 100%, el nivel de recuperación debe ser mayor. Así se controla la histéresis sin dejarla fija en el código.
+- Umbral de recuperación predeterminado: 25% de vida restante; también configurable. Para umbrales de activación inferiores a 100%, el nivel de recuperación debe ser mayor. Así se controla la histéresis sin dejarla fija en el código. **No configures el umbral de activación en 100%:** en ese caso la recuperación también debe ser 100%, pero la regla exige superar el umbral de activación para rearmar el episodio; por lo tanto, nunca se rearma. Usa un umbral de activación inferior a 100%.
 - Para depósitos cuyo nivel representa espacio libre restante (clase 4 de Printer-MIB), se aplica la misma regla sobre espacio disponible: con un umbral de 15%, la alerta aparece cuando queda 15% o menos (equivalente a 85% o más de llenado).
 - Se evita generar tickets repetidos para el mismo episodio. La alerta se rearma cuando el consumible alcanza el umbral de recuperación configurado.
 - Cada impresora tiene en el listado principal una casilla independiente para permitir o impedir la creación automática de tickets por consumibles. Está activada por defecto, incluidas las impresoras ya registradas al actualizar la aplicación.
 - Desactivar la casilla no detiene SNMP ni la sincronización de contador, PrinterLog o niveles de consumibles en GLPI. El sistema sigue registrando el estado del consumible y su recuperación, pero no crea nuevos tickets para esa impresora. Si se vuelve a activar mientras el consumible continúa bajo el umbral, se puede generar el ticket del episodio vigente. La preferencia se vuelve a leer desde SQLite al comenzar cada impresora, por lo que un cambio durante una sincronización global o programada se respeta en las impresoras que aún no inician.
 - Si una asociación falla después de crear el ticket, se puede reintentar el vínculo sin crear otro ticket.
-- Cuando el nivel alcanza la recuperación configurada, se cierra el ticket GLPI registrado para ese episodio. También se reconcilian retroactivamente las filas antiguas con estado recovered e ID de ticket: en la siguiente sincronización se consulta el ticket y, si sigue abierto, se cierra tras verificar su relación exacta Item_Ticket con la impresora GLPI actualmente asignada. Los tickets históricos sin vínculo verificable y sin una asociación previa de activo quedan pendientes; no se vinculan automáticamente a un activo potencialmente equivocado.
+- Cuando el nivel alcanza la recuperación configurada, se cierra el ticket GLPI registrado para ese episodio. Las filas históricas con estado `recovered` e ID de ticket solo se revisan para cierre cuando la lectura SNMP actual alcanza el umbral de recuperación configurado; con los valores predeterminados (alerta 15% / recuperación 25%), una lectura de 20% todavía no provoca esa revisión. Antes de cerrar, GLPI debe confirmar la relación exacta `Item_Ticket` con la impresora actualmente asignada. Los tickets históricos sin vínculo verificable y sin una asociación previa de activo quedan pendientes; no se vinculan automáticamente a un activo potencialmente equivocado.
 - El estado 6 de GLPI se confirma mediante una lectura posterior. Los tickets en estado 5 se muestran como **resueltos**, no como cerrados. Si el cierre queda pendiente, la aplicación lo reintenta en la siguiente sincronización y lo muestra como advertencia.
 - Después de confirmar el cierre, las sincronizaciones saludables no vuelven a enviar el cierre. Si un técnico reabre manualmente el ticket, SMNP Printer respeta esa reapertura.
 - Si una impresora local cambia a otro activo GLPI, la referencia al ticket del activo anterior se descarta; nunca se cierra ni se asocia a la nueva impresora un ticket de otro activo.
@@ -176,7 +176,7 @@ La validación de cada entrega registra el runtime PHP realmente disponible en [
 
 ### Permisos en GLPI
 
-El usuario técnico de la API necesita permisos para consultar y actualizar el activo `Printer`, leer y mantener `PrinterLog` y `Printer_CartridgeInfo`, y acceder a las operaciones de catálogo que se habiliten. Para crear tickets automáticos requiere crear/leer `Ticket`, crear relaciones `Item_Ticket` y leer el activo `Printer`. La creación automática de modelos requiere permisos de lectura y, cuando se habilita, de creación sobre fabricantes, modelos y compatibilidades.
+El usuario técnico de la API necesita permisos para consultar y actualizar el activo `Printer`, leer y mantener `PrinterLog` y `Printer_CartridgeInfo`, y acceder a las operaciones de catálogo que se habiliten. Para crear y cerrar tickets automáticos requiere crear, leer y actualizar `Ticket`, crear relaciones `Item_Ticket` y leer el activo `Printer`. La integración vuelve a consultar el ticket inmediatamente antes del cierre para detectar cambios de estado ya guardados; no obstante, la lectura y el `PUT` no forman una operación atómica, por lo que un cambio concurrente posterior a la lectura todavía puede competir con el cierre. La creación automática de modelos requiere permisos de lectura y, cuando se habilita, de creación sobre fabricantes, modelos y compatibilidades.
 
 Los permisos efectivos dependen de perfiles, entidades y reglas de acceso de la instalación. La prueba de conexión verifica autenticación y lectura básica; no sustituye la validación de todos los permisos de escritura de cada función.
 

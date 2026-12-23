@@ -6901,6 +6901,8 @@ function app_glpi_process_consumable_alerts(
         $lastError = '';
         $status = (string) ($existing['status'] ?? 'normal');
         $ticketReadForRecovery = null;
+        $ticketRelationForRecovery = null;
+        $legacyTicketDiscarded = false;
 
         // Migration 013 leaves older rows unbound. Adopt them only after the
         // prior ticket itself and its exact Printer relation are verified.
@@ -6915,9 +6917,17 @@ function app_glpi_process_consumable_alerts(
                         $legacyTicketStatus = filter_var($legacyTicketPayload['status'] ?? null, FILTER_VALIDATE_INT);
                         if ($legacyTicketStatus !== false && $legacyTicketStatus !== null
                             && in_array((int) $legacyTicketStatus, [5, 6], true)) {
-                            // A solved/closed legacy ticket is terminal. Do not try
-                            // to repair its relation or count a foreign link as failure.
+                            // A solved/closed legacy ticket is terminal. Discard
+                            // its old reference rather than adopting an unknown link.
+                            $ticketId = null;
+                            $existing['glpi_ticket_id'] = null;
+                            $existing['glpi_ticket_linked'] = 0;
                             $existing['glpi_printer_id'] = $glpiPrinterId;
+                            $legacyTicketDiscarded = true;
+                            $legacyUnbound = false;
+                            $wasLow = false;
+                            $triggeredAt = $now;
+                            $recoveredAt = null;
                             $status = (int) $legacyTicketStatus === 5 ? 'legacy_ticket_solved' : 'legacy_ticket_closed';
                             $ticketLinked = false;
                         } elseif ($legacyTicketStatus === false || $legacyTicketStatus === null) {
@@ -6925,20 +6935,28 @@ function app_glpi_process_consumable_alerts(
                             $existing['status'] = 'legacy_episode_unresolved';
                             $existing['last_error'] = $lastError;
                         } else {
-                            $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
-                            if ($link['success']) {
+                            // An unbound historical row cannot prove which asset
+                            // originally owned its ticket. Adoption is read-only:
+                            // never create Item_Ticket for the currently mapped asset.
+                            $link = app_glpi_read_consumable_ticket_printer_relation(
+                                $request,
+                                $base,
+                                $headers,
+                                $ticketId,
+                                $glpiPrinterId
+                            );
+                            $ticketRelationForRecovery = $link;
+                            if (!empty($link['success']) && !empty($link['exists'])) {
                                 $ticketLinked = true;
+                                $legacyUnbound = false;
                                 $existing['glpi_printer_id'] = $glpiPrinterId;
                                 $status = 'legacy_episode_adopted';
-                                if (!empty($link['created'])) $writes[] = [
-                                    'method' => 'POST', 'resource' => 'Item_Ticket',
-                                    'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
-                                    'verified_by_readback' => true,
-                                ];
+                                $lastError = '';
                             } else {
-                                // A relation to another asset or an inconclusive read
-                                // must not trigger a cross-link or a second Ticket POST.
-                                $lastError = $link['message'];
+                                $ticketLinked = false;
+                                $lastError = !empty($link['success'])
+                                    ? 'El ticket heredado #' . $ticketId . ' no tiene una relación Item_Ticket exacta con Printer #' . $glpiPrinterId . '; no se creará un vínculo retroactivo sin conocer el activo original.'
+                                    : (string) ($link['message'] ?? 'No se pudo verificar la relación del ticket heredado.');
                                 $existing['status'] = 'legacy_episode_unresolved';
                                 $existing['last_error'] = $lastError;
                             }
@@ -6949,6 +6967,11 @@ function app_glpi_process_consumable_alerts(
                         $existing['glpi_ticket_id'] = null;
                         $existing['glpi_ticket_linked'] = 0;
                         $existing['status'] = 'legacy_ticket_missing';
+                        $legacyTicketDiscarded = true;
+                        $legacyUnbound = false;
+                        $wasLow = false;
+                        $triggeredAt = $now;
+                        $recoveredAt = null;
                     } else {
                         $lastError = 'No se pudo verificar el ticket heredado #' . $ticketId . ': ' . app_glpi_safe_message($ticketRead);
                         $existing['status'] = 'legacy_episode_unresolved';
@@ -6976,7 +6999,7 @@ function app_glpi_process_consumable_alerts(
 
         // Clear a previous ticket inherited from another GLPI asset. This flag
         // is also set later when GLPI confirms the previous ticket is terminal.
-        $clearPreviousTicket = $knownAssetMismatch;
+        $clearPreviousTicket = $knownAssetMismatch || $legacyTicketDiscarded;
 
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
@@ -6986,11 +7009,16 @@ function app_glpi_process_consumable_alerts(
         // releases as well as an active recovery or an explicitly pending close.
         // Finalized states are excluded so a later manual reopen is respected.
         $closeAlreadyFinalized = in_array($status, ['recovered_ticket_closed', 'recovered_ticket_solved'], true);
+        $isPendingClosure = in_array($status, ['recovered_link_pending', 'recovered_ticket_close_pending'], true);
         $closeDue = !$closeAlreadyFinalized && (
             $wasLow || in_array($status, ['recovered', 'recovered_link_pending', 'recovered_ticket_close_pending'], true)
         );
+        // A previous sync already crossed recovery and persisted a close/link
+        // failure. Retry while the level stays above the alert trigger; do not
+        // require the recovery threshold to be crossed a second time.
+        $shouldRetryPendingClosure = $isPendingClosure && $percentage > $supplyThreshold;
 
-        if ($hasRecovered) {
+        if ($hasRecovered || $shouldRetryPendingClosure) {
             $ticketMissing = false;
             $ticketCloseStatus = 'not_due';
 
@@ -7023,9 +7051,8 @@ function app_glpi_process_consumable_alerts(
                             if ($legacyUnbound) {
                                 // An older row without an asset binding may only
                                 // close when GLPI already proves the exact relation.
-                                // Never create a historical link when the original
-                                // GLPI Printer cannot be identified safely.
-                                $link = app_glpi_read_consumable_ticket_printer_relation(
+                                // Reuse the read-only adoption result when available.
+                                $link = $ticketRelationForRecovery ?? app_glpi_read_consumable_ticket_printer_relation(
                                     $request,
                                     $base,
                                     $headers,
@@ -7062,7 +7089,10 @@ function app_glpi_process_consumable_alerts(
 
                             if ($ticketLinked) {
                                 $lastError = '';
-                                $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId, $ticketRead);
+                                // Re-read immediately before PUT so an operator status change
+                                // already saved since the earlier Ticket GET is respected.
+                                // GET/PUT is still not atomic; a later update can race.
+                                $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
                                 $ticketCloseStatus = (string) ($close['status'] ?? 'close_pending');
                                 if (!empty($close['success'])) {
                                     if (isset($close['write'])) $writes[] = $close['write'];
@@ -7106,7 +7136,9 @@ function app_glpi_process_consumable_alerts(
                 $recoveryStatus = 'recovered_ticket_close_pending';
             }
 
-            $recoveryMessage = 'El nivel se recuperó a ' . $percentage . ' %; la alerta quedó rearmada.';
+            $recoveryMessage = $hasRecovered
+                ? 'El nivel se recuperó a ' . $percentage . ' %; la alerta quedó rearmada.'
+                : 'El nivel está en conciliación pendiente de una recuperación anterior; la lectura actual (' . $percentage . ' %) sigue por encima del umbral de alerta (' . $supplyThreshold . ' %). Se reintentó el vínculo/cierre pendiente.';
             if ($ticketMissing) {
                 $recoveryMessage .= ' El ticket anterior ya no existe; se limpió su referencia local.';
             } elseif ($ticketId !== null && !$closeDue) {
@@ -7152,12 +7184,54 @@ function app_glpi_process_consumable_alerts(
         if ($hasNotReachedThreshold) {
             // Between trigger and recovery levels: preserve an already active episode.
             if ($wasLow) {
+                $legacyLinkPending = $legacyUnbound && $ticketId !== null && !$ticketLinked;
+                $heldStatus = $legacyLinkPending ? 'existing_ticket_link_pending' : $status;
+                $heldError = $legacyLinkPending
+                    ? ($lastError !== '' ? $lastError : 'El ticket heredado no tiene una relación exacta verificable con esta impresora.')
+                    : (string) ($existing['last_error'] ?? '');
                 $persistAlertState(
                     $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                    true, $ticketId, $ticketLinked, $status, (string) ($existing['last_error'] ?? ''),
-                    $triggeredAt, $recoveredAt
+                    true, $ticketId, $ticketLinked, $heldStatus, $heldError,
+                    $triggeredAt, $recoveredAt, false, $legacyUnbound
                 );
+                if ($legacyLinkPending) {
+                    $results[] = [
+                        'consumable' => $name,
+                        'percentage' => (int) $percentage,
+                        'threshold' => $supplyThreshold,
+                        'direction' => $percentageDirection,
+                        'percentage_label' => $percentageLabel,
+                        'status' => 'existing_ticket_link_pending',
+                        'ticket_id' => $ticketId,
+                        'message' => $heldError . ' No se creó una relación retroactiva.',
+                    ];
+                }
             }
+            continue;
+        }
+
+        // An unbound legacy ticket cannot be attached to the current asset just
+        // because the supply is low again. Keep it pending until its exact
+        // existing Item_Ticket relation can be verified or an operator reviews it.
+        if ($legacyUnbound && $ticketId !== null && !$ticketLinked) {
+            $legacyPendingMessage = $lastError !== ''
+                ? $lastError
+                : 'El activo original del ticket heredado no está guardado y GLPI no confirma una relación exacta con esta impresora.';
+            $persistAlertState(
+                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                true, $ticketId, false, 'existing_ticket_link_pending', $legacyPendingMessage,
+                $triggeredAt, $recoveredAt, false, true
+            );
+            $results[] = [
+                'consumable' => $name,
+                'percentage' => (int) $percentage,
+                'threshold' => $supplyThreshold,
+                'direction' => $percentageDirection,
+                'percentage_label' => $percentageLabel,
+                'status' => 'existing_ticket_link_pending',
+                'ticket_id' => $ticketId,
+                'message' => $legacyPendingMessage . ' No se creó una relación retroactiva.',
+            ];
             continue;
         }
 
