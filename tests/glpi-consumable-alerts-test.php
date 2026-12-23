@@ -395,7 +395,7 @@ alert_check((int) ($class4Result['threshold'] ?? 0) === 15, 'Class-4 receptacle 
 
 $ticketStatus = 2;
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(100), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A 100%-free class-4 receptacle reading must rearm the alert and close its tracked ticket.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A 100%-free class-4 receptacle reading must rearm the alert and close its tracked ticket; result=' . json_encode($result, JSON_UNESCAPED_SLASHES) . '; state=' . json_encode(app_glpi_consumable_alert_state($db, 3, app_glpi_consumable_alert_key($wasteSupply(15)[0])), JSON_UNESCAPED_SLASHES) . '; calls=' . json_encode($requestLog, JSON_UNESCAPED_SLASHES));
 alert_check($ticketCreates === 4, 'A healthy 100%-free receptacle must not create another ticket.');
 
 // Simulate an old version's false alert at 100%: the previous build stored
