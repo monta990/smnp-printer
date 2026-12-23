@@ -704,6 +704,7 @@ app_glpi_store_consumable_alert_state(
     $legacyUnlinkedTicket, false, 'created_link_pending', 'Legacy relation not verified',
     '2026-12-15 11:00:00', null, false, null
 );
+$db->exec('UPDATE glpi_consumable_alert_state SET glpi_ticket_linked = 1 WHERE printer_id = 2 AND consumable_key = ' . $db->quote($legacyUnlinkedKey));
 $db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 2 AND consumable_key = ' . $db->quote($legacyUnlinkedKey));
 $ticketStatus = 2;
 $requestLog = [];
@@ -759,6 +760,7 @@ $bandPosts = array_values(array_filter($requestLog, static fn (array $call): boo
 alert_check($bandPosts === [] && is_array($legacySolvedState) && (int) $legacySolvedState['is_low'] === 1 && ($legacySolvedState['glpi_ticket_id'] ?? null) === null && ($legacySolvedState['status'] ?? '') === 'legacy_ticket_solved', 'The legacy solved episode must remain active without a ticket throughout the hysteresis band.');
 $legacySolvedAtRecovery = $legacySolvedSupply;
 $legacySolvedAtRecovery[0]['percentage'] = 25;
+$requestLog = [];
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $legacySolvedAtRecovery, $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 $legacySolvedState = app_glpi_consumable_alert_state($db, 2, $legacySolvedKey);
