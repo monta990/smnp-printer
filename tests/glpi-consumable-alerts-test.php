@@ -326,6 +326,7 @@ $itemTicketRelations = array_values(array_filter(
 ));
 $itemTicketCountBeforeRecovery = $itemTicketCreates;
 $ticketCountBeforeRecovery = $ticketCreates;
+$ticketStatus = 2; // the legacy ticket is still open when the recovered supply is processed.
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(100), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $ticketCountBeforeRecovery, 'Correcting the class-4 interpretation at 100% remaining must not create another ticket.');
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A legacy false 100%-full alert must rearm and close its tracked ticket at 100% free space.');
