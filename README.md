@@ -117,9 +117,11 @@ Automatic features are optional and are evaluated during the existing synchroniz
 - Default activation threshold: 15% remaining; configurable from 1% to 99%.
 - Default recovery threshold: 25% remaining; configurable from 1% to 100% and required to be higher than the activation threshold.
 - Printer-MIB class-4 receptacles are treated as **free space remaining**, not as the amount of waste already collected.
-- A single alert episode does not create repeated tickets. When recovery is reached, the tracked ticket is closed only after its state and exact Item_Ticket relationship to the mapped printer have been verified.
+- A single alert episode does not create repeated tickets. When recovery is reached, SMNP Printer first adds and verifies a public follow-up naming the installed consumable and its current SNMP percentage; only then does it close the tracked ticket.
+- If the follow-up cannot be stored and verified, the ticket remains open and the follow-up is retried on subsequent syncs. A stable reference prevents duplicate notes after ambiguous API responses.
+- This sequence applies to future closes; tickets already closed by an earlier release are not modified retroactively.
 - GLPI status 5 is reported as **solved**; status 6 is reported as **closed**. A confirmed close is not sent repeatedly if a technician later reopens the ticket.
-- Pending ticket association or closure outcomes remain visible and are retried under the documented recovery rules.
+- Pending ticket association, follow-up or closure outcomes remain visible and are retried under the documented recovery rules.
 
 Each printer has an independent switch that controls the **creation of new consumable tickets**. Turning that switch off does not stop SNMP polling, GLPI telemetry synchronization or recovery processing, and it does not prevent the closure of an existing ticket.
 
@@ -170,6 +172,7 @@ Use a dedicated GLPI API account with the permissions required by the features y
 | Cartridge catalogue resources | Read access for lookup; create access only when automatic catalogue creation is enabled. |
 | <code>Ticket</code> | Create, read and update when automatic tickets are enabled. |
 | <code>Item_Ticket</code> | Create and verify the printer-to-ticket relation when automatic tickets are enabled. |
+| <code>ITILFollowup</code> | Read ticket follow-up history and create the public recovery note before closing a consumable ticket. |
 
 Effective permissions depend on GLPI profiles, entities and access rules. A successful connection test proves only the connectivity and read operations it performs; it does not validate every write permission.
 

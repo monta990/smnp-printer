@@ -1,8 +1,11 @@
-# HANDOFF — SMNP Printer 1.1.65
+# HANDOFF — SMNP Printer 1.1.66
 
-## Current handoff — 1.1.65
+## Current handoff — 1.1.66
 
-- Application version: 1.1.65. SQLite schema target remains 14; no migration is required.
+- Application version: 1.1.66. SQLite schema target remains 14; no migration is required.
+- Before SMNP Printer closes an open consumable-recovery ticket, it adds a public ITILFollowup with the printer, installed consumable name and current SNMP percentage/meaning, then verifies that entry in the ticket timeline. Only after this verification does it send the close PUT.
+- If the note cannot be stored and verified, the ticket stays open and the state recovered_ticket_followup_pending retries. A stable episode reference avoids duplicates if GLPI committed the POST but the response was lost.
+- Already-closed historical tickets are not backfilled or otherwise changed. The GLPI API account needs ITILFollowup read and create permissions in addition to Ticket and Item_Ticket.
 - Adoption of an unbound historical ticket is read-only: it requires an already-existing exact Item_Ticket relation to the currently mapped Printer. No relation is created when the original GLPI asset cannot be proven; the row remains unbound and visibly pending.
 - Persisted recovered-ticket closure/link pending states retry while the current reading remains above the alert trigger, including the hysteresis band below the recovery threshold. When the reading falls back to or below the trigger, the normal low-alert path takes over.
 - The ticket is re-read immediately before the close PUT, so an operator status change already saved before that read is respected. GET plus PUT is not atomic; a technician update after the final GET can still race with the close and must be verified in GLPI's ticket history.

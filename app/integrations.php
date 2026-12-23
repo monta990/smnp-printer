@@ -6767,6 +6767,148 @@ function app_glpi_close_recovered_consumable_ticket(
     ];
 }
 
+/**
+ * Ensure a public recovery follow-up exists before closing a consumable ticket.
+ *
+ * The stable episode reference makes a retry safe if GLPI committed the POST
+ * but the response or subsequent read-back was lost.
+ */
+function app_glpi_ensure_consumable_recovery_followup(
+    callable $request,
+    string $base,
+    array $headers,
+    int $ticketId,
+    string $printerName,
+    string $consumableName,
+    int $percentage,
+    string $percentageLabel,
+    string $reference
+): array {
+    if ($ticketId < 1 || $percentage < 0 || $percentage > 100 || $reference === '') {
+        return ['success' => false, 'message' => 'Los datos del seguimiento automático del consumible no son válidos.'];
+    }
+
+    $content = 'Consumible instalado: <strong>' . app_h($consumableName) . '</strong><br>'
+        . 'Impresora: <strong>' . app_h($printerName) . '</strong><br>'
+        . 'Porcentaje actual reportado por SNMP: <strong>' . $percentage . ' %</strong> ('
+        . app_h($percentageLabel) . ').<br>'
+        . 'Registro automático de SMNP Printer. Referencia: <code>' . app_h($reference) . '</code>.';
+
+    $findReference = static function () use ($request, $base, $headers, $ticketId, $reference): array {
+        $pageSize = 100;
+        $offset = 0;
+        for ($page = 0; $page < 100; $page++) {
+            $end = $offset + $pageSize - 1;
+            $url = $base . '/Ticket/' . $ticketId . '/ITILFollowup/?range=' . $offset . '-' . $end . '&get_hateoas=false';
+            try {
+                $response = $request($url, 'GET', $headers);
+            } catch (Throwable $exception) {
+                return ['success' => false, 'exists' => false, 'message' => 'No se pudo consultar los seguimientos del ticket #' . $ticketId . ': ' . $exception->getMessage()];
+            }
+
+            if ((int) ($response['status'] ?? 0) < 200
+                || (int) ($response['status'] ?? 0) >= 300
+                || !is_array($response['json'] ?? null)) {
+                return ['success' => false, 'exists' => false, 'message' => 'No se pudo consultar los seguimientos del ticket #' . $ticketId . ': ' . app_glpi_safe_message($response)];
+            }
+
+            $json = $response['json'];
+            $rawCollection = isset($json['data']) && is_array($json['data']) ? $json['data'] : $json;
+            $rawCount = is_array($rawCollection) ? count($rawCollection) : 0;
+            foreach (app_glpi_sync_child_rows($json) as $row) {
+                $existingContent = $row['content'] ?? $row['content_html'] ?? '';
+                if (is_string($existingContent)) {
+                    $plainContent = html_entity_decode(strip_tags($existingContent), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                    if (str_contains($plainContent, $reference)) {
+                        return ['success' => true, 'exists' => true, 'message' => 'El seguimiento previo de esta recuperación ya existe en GLPI.'];
+                    }
+                }
+            }
+
+            $total = app_glpi_response_collection_total($response);
+            if ($total === null) {
+                if ($rawCount >= $pageSize) {
+                    return ['success' => false, 'exists' => false, 'message' => 'GLPI devolvió una página completa de seguimientos sin totalcount ni Content-Range; no se enviará un POST que pudiera duplicarse.'];
+                }
+                return ['success' => true, 'exists' => false, 'message' => 'No se encontró el seguimiento de esta recuperación.'];
+            }
+            if ($offset + $rawCount >= $total) {
+                return ['success' => true, 'exists' => false, 'message' => 'No se encontró el seguimiento de esta recuperación.'];
+            }
+            if ($rawCount === 0) {
+                return ['success' => false, 'exists' => false, 'message' => 'GLPI informó más seguimientos de los que devolvió; no se enviará un POST ambiguo.'];
+            }
+            $offset += $rawCount;
+        }
+
+        return ['success' => false, 'exists' => false, 'message' => 'El historial del ticket excede el límite seguro de páginas consultadas.'];
+    };
+
+    $before = $findReference();
+    if (empty($before['success'])) {
+        return ['success' => false, 'message' => (string) ($before['message'] ?? 'No se pudo verificar el historial del ticket.')];
+    }
+    if (!empty($before['exists'])) {
+        return ['success' => true, 'already_exists' => true, 'message' => 'El seguimiento de recuperación ya estaba registrado.'];
+    }
+
+    $body = json_encode([
+        'input' => [
+            'itemtype' => 'Ticket',
+            'items_id' => $ticketId,
+            'content' => $content,
+            'is_private' => 0,
+            'requesttypes_id' => 1,
+        ],
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+    $postError = '';
+    try {
+        $post = $request($base . '/ITILFollowup/', 'POST', $headers, $body);
+        if (!app_glpi_sync_response_ok($post)) {
+            $postError = 'GLPI no aceptó el seguimiento del ticket #' . $ticketId . ': ' . app_glpi_safe_message($post);
+        }
+    } catch (Throwable $exception) {
+        $postError = 'La solicitud del seguimiento del ticket #' . $ticketId . ' terminó con un error de transporte: ' . $exception->getMessage();
+    }
+
+    // Verify the follow-up before allowing the caller to close the ticket.
+    $after = $findReference();
+    if (!empty($after['success']) && !empty($after['exists'])) {
+        return [
+            'success' => true,
+            'already_exists' => $postError !== '',
+            'message' => 'El seguimiento público del consumible quedó verificado en GLPI.',
+            'write' => [
+                'method' => 'POST',
+                'resource' => 'ITILFollowup',
+                'fields' => [
+                    'itemtype' => 'Ticket',
+                    'items_id' => $ticketId,
+                    'is_private' => 0,
+                    'reference' => $reference,
+                ],
+                'verified_by_readback' => true,
+            ],
+        ];
+    }
+    if (empty($after['success'])) {
+        return [
+            'success' => false,
+            'message' => ($postError !== '' ? $postError . ' ' : 'GLPI recibió el seguimiento. ')
+                . (string) ($after['message'] ?? 'No fue posible verificar el seguimiento después del POST.'),
+        ];
+    }
+
+    return [
+        'success' => false,
+        'message' => $postError !== ''
+            ? $postError
+            : 'GLPI aceptó el seguimiento, pero la lectura posterior no encontró su referencia única.',
+    ];
+}
+
+
 function app_glpi_process_consumable_alerts(
     PDO $db,
     array $config,
@@ -7018,13 +7160,16 @@ function app_glpi_process_consumable_alerts(
         // releases as well as an active recovery or an explicitly pending close.
         // Finalized states are excluded so a later manual reopen is respected.
         $closeAlreadyFinalized = in_array($status, ['recovered_ticket_closed', 'recovered_ticket_solved'], true);
-        $isPendingClosure = in_array($status, ['recovered_link_pending', 'recovered_ticket_close_pending'], true);
+        $isPendingClosure = in_array($status, [
+            'recovered_link_pending',
+            'recovered_ticket_close_pending',
+            'recovered_ticket_followup_pending',
+        ], true);
         $closeDue = !$closeAlreadyFinalized && (
-            $wasLow || in_array($status, ['recovered', 'recovered_link_pending', 'recovered_ticket_close_pending'], true)
+            $wasLow || in_array($status, ['recovered', 'recovered_link_pending', 'recovered_ticket_close_pending', 'recovered_ticket_followup_pending'], true)
         );
-        // A previous sync already crossed recovery and persisted a close/link
-        // failure. Retry while the level stays above the alert trigger; do not
-        // require the recovery threshold to be crossed a second time.
+        // A previous sync already crossed recovery and persisted a close/link/follow-up
+        // failure. Retry while the level stays above the alert trigger.
         $shouldRetryPendingClosure = $isPendingClosure && $percentage > $supplyThreshold;
 
         if ($hasRecovered || $shouldRetryPendingClosure) {
@@ -7103,17 +7248,38 @@ function app_glpi_process_consumable_alerts(
 
                             if ($ticketLinked) {
                                 $lastError = '';
-                                // Re-read immediately before PUT so an operator status change
-                                // already saved since the earlier Ticket GET is respected.
-                                // GET/PUT is still not atomic; a later update can race.
-                                $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
-                                $ticketCloseStatus = (string) ($close['status'] ?? 'close_pending');
-                                if (!empty($close['success'])) {
-                                    if (isset($close['write'])) $writes[] = $close['write'];
-                                    $lastError = '';
-                                } else {
-                                    $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket recuperado.');
+                                $followupReference = 'SMNP-RECOVERY-' . strtoupper(substr(
+                                    hash('sha256', $localPrinterId . '|' . $key . '|' . $triggeredAt . '|' . $ticketId),
+                                    0,
+                                    16
+                                ));
+                                $followup = app_glpi_ensure_consumable_recovery_followup(
+                                    $request, $base, $headers, $ticketId,
+                                    (string) ($sourcePrinter['name'] ?? $printerData['name'] ?? 'Impresora'),
+                                    $name, (int) $percentage, $percentageLabel, $followupReference
+                                );
+                                if (empty($followup['success'])) {
+                                    // Never close the ticket unless its public installation note
+                                    // has been stored and verified in the GLPI timeline.
+                                    $ticketCloseStatus = 'followup_pending';
+                                    $lastError = (string) ($followup['message'] ?? 'No se pudo verificar el seguimiento del consumible.');
                                     $failures++;
+                                } else {
+                                    if (isset($followup['write']) && is_array($followup['write'])) {
+                                        $writes[] = $followup['write'];
+                                    }
+                                    // Re-read immediately before PUT so an operator status change
+                                    // already saved since the earlier Ticket GET is respected.
+                                    // GET/PUT is still not atomic; a later update can race.
+                                    $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
+                                    $ticketCloseStatus = (string) ($close['status'] ?? 'close_pending');
+                                    if (!empty($close['success'])) {
+                                        if (isset($close['write'])) $writes[] = $close['write'];
+                                        $lastError = '';
+                                    } else {
+                                        $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket recuperado.');
+                                        $failures++;
+                                    }
                                 }
                             }
                         }
@@ -7144,6 +7310,8 @@ function app_glpi_process_consumable_alerts(
                 $recoveryStatus = 'recovered_ticket_closed';
             } elseif ($ticketCloseStatus === 'already_solved') {
                 $recoveryStatus = 'recovered_ticket_solved';
+            } elseif ($ticketCloseStatus === 'followup_pending') {
+                $recoveryStatus = 'recovered_ticket_followup_pending';
             } elseif ($ticketCloseStatus === 'close_skipped_unlinked') {
                 $recoveryStatus = 'recovered_link_pending';
             } else {
@@ -7163,6 +7331,8 @@ function app_glpi_process_consumable_alerts(
                 } else {
                     $recoveryMessage .= ' El registro ya estaba recuperado antes de esta versión; no se inicia un cierre retroactivo.';
                 }
+            } elseif ($ticketId !== null && $ticketCloseStatus === 'followup_pending') {
+                $recoveryMessage .= ' El ticket permanece abierto porque no se pudo verificar el seguimiento público de instalación: ' . $lastError;
             } elseif ($ticketId !== null && $ticketCloseStatus === 'already_solved') {
                 $recoveryMessage .= ' El ticket ya estaba resuelto (estado 5); no se presenta como cerrado.';
             } elseif ($ticketId !== null && in_array($ticketCloseStatus, ['closed_verified', 'already_closed'], true)) {
@@ -8656,7 +8826,7 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                             'creation_failed', 'creation_rejected_retryable', 'creation_uncertain',
                             'creation_id_missing', 'creation_not_verified', 'created_link_pending',
                             'existing_ticket_link_pending', 'recovered_link_pending',
-                            'recovered_ticket_close_pending', 'legacy_ticket_solved',
+                            'recovered_ticket_close_pending', 'recovered_ticket_followup_pending', 'legacy_ticket_solved',
                             'legacy_ticket_closed',
                         ], true);
                         $ticketLabel = (int) ($alertResult['ticket_id'] ?? 0) > 0

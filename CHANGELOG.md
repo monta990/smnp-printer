@@ -2,7 +2,14 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.65:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.66:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.66 - 2026-12-23
+
+- Antes de cerrar un ticket por recuperación de consumible, se registra y verifica un seguimiento público con el nombre del consumible instalado, la impresora y el porcentaje actual reportado por SNMP.
+- El cierre solo se envía después de confirmar el seguimiento en el historial del ticket. Si la escritura o verificación falla, el ticket permanece abierto y la operación se reintenta en sincronizaciones posteriores.
+- Una referencia estable por episodio evita duplicar seguimientos si GLPI guardó el POST pero la respuesta se perdió. Los tickets que ya estaban cerrados antes de esta entrega no se modifican retroactivamente.
+- Se amplían los permisos GLPI documentados con lectura y creación de ITILFollowup. No requiere migración; el esquema SQLite permanece en 14.
 
 ## 1.1.65 - 2026-12-23
 
