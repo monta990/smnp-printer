@@ -6893,7 +6893,11 @@ function app_glpi_process_consumable_alerts(
         }
         $wasLow = is_array($existing) && (int) ($existing['is_low'] ?? 0) === 1;
         $ticketId = is_array($existing) && (int) ($existing['glpi_ticket_id'] ?? 0) > 0 ? (int) $existing['glpi_ticket_id'] : null;
-        $ticketLinked = is_array($existing) && (int) ($existing['glpi_ticket_linked'] ?? 0) === 1;
+        // A persisted linked flag is not ownership evidence when the original
+        // GLPI asset binding is unknown. Only a successful read-only
+        // Item_Ticket check may promote this legacy row to a bound ticket.
+        $ticketLinked = !$legacyUnbound && is_array($existing)
+            && (int) ($existing['glpi_ticket_linked'] ?? 0) === 1;
         $triggeredAt = is_array($existing) ? (string) ($existing['triggered_at'] ?? $now) : $now;
         $recoveredAt = is_array($existing) ? (($existing['recovered_at'] ?? null) !== null ? (string) $existing['recovered_at'] : null) : null;
         $lastError = '';
@@ -7191,6 +7195,33 @@ function app_glpi_process_consumable_alerts(
             continue;
         }
 
+        if ($isPendingClosure && $percentage <= $supplyThreshold) {
+            // Keep a failed recovery outcome visible even when the supply falls
+            // back to/below the trigger. A later low-alert transition may replace
+            // this pending state, but a plain healthy/band reading must not hide it.
+            $pendingMessage = (string) ($existing['last_error'] ?? '');
+            if ($pendingMessage === '') {
+                $pendingMessage = 'El cierre del ticket #' . (string) $ticketId
+                    . ' sigue pendiente; la lectura regresó al umbral de alerta. Revisa el ticket en GLPI.';
+            }
+            $persistAlertState(
+                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+                false, $ticketId, $ticketLinked, $status, $pendingMessage,
+                $triggeredAt, $recoveredAt, false, $legacyUnbound ? null : $glpiPrinterId
+            );
+            $results[] = [
+                'consumable' => $name,
+                'percentage' => (int) $percentage,
+                'threshold' => $supplyThreshold,
+                'direction' => $percentageDirection,
+                'percentage_label' => $percentageLabel,
+                'status' => $status,
+                'ticket_id' => $ticketId,
+                'message' => $pendingMessage . ' No se descartó el resultado pendiente.',
+            ];
+            continue;
+        }
+
         if ($hasNotReachedThreshold) {
             // Between trigger and recovery levels: preserve an already active episode.
             if ($wasLow) {
@@ -7223,7 +7254,9 @@ function app_glpi_process_consumable_alerts(
         // An unbound legacy ticket cannot be attached to the current asset just
         // because the supply is low again. Keep it pending until its exact
         // existing Item_Ticket relation can be verified or an operator reviews it.
-        if ($legacyUnbound && $ticketId !== null && !$ticketLinked) {
+        if ($legacyUnbound && $ticketId !== null) {
+            // Do not trust a migrated Boolean link marker without a saved
+            // printer binding and a successful exact relation read.
             $legacyPendingMessage = $lastError !== ''
                 ? $lastError
                 : 'El activo original del ticket heredado no está guardado y GLPI no confirma una relación exacta con esta impresora.';
