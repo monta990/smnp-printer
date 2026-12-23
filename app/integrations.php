@@ -6861,18 +6861,6 @@ function app_glpi_process_consumable_alerts(
                                 'verified_by_readback' => true,
                             ];
 
-                            // A legacy unbound alert may already be healthy when
-                            // migrated. Once its exact Printer relation is adopted,
-                            // close the original ticket in this same recovery sync.
-                            if ($hasRecovered) {
-                                $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
-                                if (!empty($close['success'])) {
-                                    if (isset($close['write'])) $writes[] = $close['write'];
-                                } else {
-                                    $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket heredado recuperado.');
-                                    $existing['last_error'] = $lastError;
-                                }
-                            }
                         } else {
                             // A relation to another asset or an inconclusive read
                             // must not trigger a second Ticket POST or cross-link.
@@ -6918,17 +6906,21 @@ function app_glpi_process_consumable_alerts(
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
 
-        // Legacy rows can become asset-bound during this same healthy sync.
-        // The adoption path above verifies their ticket and exact Printer
-        // relation; close the original tracked ticket before entering recovery.
+        // A migration-013 legacy row can only be closed after adoption verifies
+        // its original ticket and exact Printer relation. Do that here, after
+        // recovery has been evaluated, and before normal recovery processing.
         if ($hasRecovered && $legacyUnbound && $ticketId !== null && $ticketLinked) {
             $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
-            if (!empty($close['success']) && isset($close['write'])) {
-                $writes[] = $close['write'];
-            } elseif (empty($close['success'])) {
+            if (!empty($close['success'])) {
+                if (isset($close['write'])) $writes[] = $close['write'];
+                $status = (string) ($close['status'] ?? $status);
+                $lastError = '';
+            } else {
                 $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket heredado recuperado.');
+                $failures++;
             }
         }
+
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
         if ($hasRecovered) {
