@@ -266,7 +266,7 @@ alert_check(is_array($mismatchState) && (int) ($mismatchState['glpi_printer_id']
 
 // A failed close is persisted and retried on the next ordinary healthy sync.
 $retryTicketId = 1772;
-$itemTicketRelations[] = ['tickets_id' => $retryTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+$itemTicketRelations[] = ['id' => 17720, 'tickets_id' => $retryTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
 app_glpi_store_consumable_alert_state(
     $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
     $retryTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
@@ -288,7 +288,7 @@ alert_check(count($retryCloseCalls) === 1, 'A pending close must be retried exac
 // A successful PUT response is not enough: a GET that still reports an open
 // ticket must leave a pending state that can be retried.
 $verifyTicketId = 1773;
-$itemTicketRelations[] = ['tickets_id' => $verifyTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+$itemTicketRelations[] = ['id' => 17730, 'tickets_id' => $verifyTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
 app_glpi_store_consumable_alert_state(
     $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
     $verifyTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
@@ -305,7 +305,7 @@ alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed
 // A transport exception may happen after GLPI committed the PUT; read-back must
 // discover the closed status and avoid a false failed-sync result.
 $ambiguousTicketId = 1774;
-$itemTicketRelations[] = ['tickets_id' => $ambiguousTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+$itemTicketRelations[] = ['id' => 17740, 'tickets_id' => $ambiguousTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
 app_glpi_store_consumable_alert_state(
     $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
     $ambiguousTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
@@ -319,7 +319,7 @@ alert_check((int) ($result['failures'] ?? 0) === 0, 'A PUT committed remotely be
 // A solved ticket (5) is not reported as closed (6), and a foreign relation on
 // an already terminal ticket must not create a recurring failure.
 $solvedTicketId = 1775;
-$itemTicketRelations[] = ['tickets_id' => $solvedTicketId, 'itemtype' => 'Printer', 'items_id' => 999];
+$itemTicketRelations[] = ['id' => 17750, 'tickets_id' => $solvedTicketId, 'itemtype' => 'Printer', 'items_id' => 999];
 app_glpi_store_consumable_alert_state(
     $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
     $solvedTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
@@ -526,7 +526,7 @@ alert_check(is_array($legacyAdopted) && (int) ($legacyAdopted['glpi_printer_id']
 $legacyLinkedSupply = $supply(10)[0];
 $legacyLinkedKey = app_glpi_consumable_alert_key($legacyLinkedSupply);
 $legacyLinkedTicket = 1666;
-$itemTicketRelations[] = ['tickets_id' => $legacyLinkedTicket, 'itemtype' => 'Printer', 'items_id' => 55];
+$itemTicketRelations[] = ['id' => 16660, 'tickets_id' => $legacyLinkedTicket, 'itemtype' => 'Printer', 'items_id' => 55];
 app_glpi_store_consumable_alert_state(
     $db, 1, $legacyLinkedKey, 'Black Toner Cartridge', 10, 15, true,
     $legacyLinkedTicket, true, 'created_linked', 'Legacy state before asset binding',
