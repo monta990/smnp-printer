@@ -10,6 +10,7 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 - Cada perfil SNMP permite configurar un ID numérico de categoría ITIL; los tickets de las impresoras asignadas al perfil heredan esa categoría.
 - Los actores se envían mediante las claves nativas de GLPI REST V1 (`_users_id_requester` y `_users_id_assign`). Los campos opcionales ausentes o en cero conservan los valores predeterminados de GLPI.
 - La migración SQLite 015 agrega `snmp_profiles.itilcategories_id` sin modificar perfiles existentes. Se amplían las pruebas de mapeo, validación y compatibilidad de ambos flujos de tickets.
+- En alertas de consumibles, la categoría, los campos del ticket y el JSON se preparan antes del estado `creating`. Los errores de preparación no bloquean reintentos; el marcador continúa precediendo el POST remoto para evitar duplicados.
 
 ## 1.1.67 - 2026-12-23
 
