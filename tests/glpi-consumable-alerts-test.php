@@ -384,6 +384,11 @@ $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(84), $pr
 alert_check($ticketCreates === 3, 'A class-4 receptacle with 84% free space must not trigger a 15%-remaining alert.');
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(15), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 4, 'A class-4 receptacle at 15% free space must trigger one ticket.');
+$class4ActiveState = app_glpi_consumable_alert_state($db, 3, app_glpi_consumable_alert_key($wasteSupply(15)[0]));
+alert_check(
+    is_array($class4ActiveState) && (int) ($class4ActiveState['glpi_ticket_id'] ?? 0) > 0,
+    'Class-4 threshold crossing must persist the created GLPI ticket ID and state; result=' . json_encode($result, JSON_UNESCAPED_SLASHES) . '; state=' . json_encode($class4ActiveState, JSON_UNESCAPED_SLASHES)
+);
 $class4Results = array_values(array_filter(
     $result['results'],
     static fn (array $item): bool => ($item['consumable'] ?? '') === 'Waste Toner Container'
