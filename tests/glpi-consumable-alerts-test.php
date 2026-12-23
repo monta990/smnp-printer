@@ -29,6 +29,7 @@ alert_check(is_string($integrationSource) && str_contains($integrationSource, "a
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "remaining_space"), 'Canon MF1538C II waste-toner free space must be represented separately from receptacle fill.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'exclusivamente GLPI REST API V1'), 'Settings must display the REST V1-only integration.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'glpi_consumable_alert_recovery_threshold'), 'Settings must expose the consumable recovery threshold.');
+alert_check(is_string($settingsSource) && str_contains($settingsSource, '<code>ITILFollowup</code>'), 'The settings permission note must include read/create access for native ticket follow-ups.');
 alert_check(is_string($settingsSource) && preg_match('/name="glpi_consumable_alert_threshold" min="1" max="99"/', $settingsSource) === 1, 'Activation threshold input must cap at 99%.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, '$consumableAlertThreshold > 99'), 'Server-side validation must reject a 100% activation threshold.');
 alert_check(is_string($settingsSource) && preg_match('/name="glpi_consumable_alert_recovery_threshold" min="1"/', $settingsSource) === 1, 'The recovery threshold browser minimum must remain stable when the trigger changes.');
@@ -46,7 +47,7 @@ $db = new PDO('sqlite::memory:', null, null, [
 ]);
 $db->exec('PRAGMA foreign_keys = ON');
 $db->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
-$db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II'), (6, 'Printer Six'), (7, 'Printer Seven')");
+$db->exec("INSERT INTO printers (id, name) VALUES (1, 'Printer One'), (2, 'Printer Two'), (3, 'Printer Three'), (4, 'Printer Four'), (5, 'Canon MF1538C II'), (6, 'Printer Six'), (7, 'Printer Seven'), (8, 'Printer Eight')");
 $db->exec(<<<'SQL'
     CREATE TABLE glpi_sync_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -111,8 +112,17 @@ $transport = static function (string $url, string $method, array $headers = [], 
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/ITILFollowup/~', $url, $followupMatch) === 1) {
         $followupTicketId = (int) $followupMatch[1];
-        $rows = array_values(array_filter($ticketFollowups, static fn (array $row): bool => (int) ($row['items_id'] ?? 0) === $followupTicketId && ($row['itemtype'] ?? '') === 'Ticket'));
-        $json = ['totalcount' => count($rows), 'data' => $rows];
+        $allRows = array_values(array_filter($ticketFollowups, static fn (array $row): bool => (int) ($row['items_id'] ?? 0) === $followupTicketId && ($row['itemtype'] ?? '') === 'Ticket'));
+        $query = [];
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $range = (string) ($query['range'] ?? '0-99');
+        if (preg_match('/^(\\d+)-(\\d+)$/', $range, $rangeMatches) !== 1) {
+            throw new RuntimeException('Invalid ITILFollowup range in test request: ' . $range);
+        }
+        $offset = (int) $rangeMatches[1];
+        $end = (int) $rangeMatches[2];
+        $rows = array_slice($allRows, $offset, max(0, $end - $offset + 1));
+        $json = ['totalcount' => count($allRows), 'data' => $rows];
         return ['status' => 200, 'body' => json_encode($json), 'json' => $json];
     }
     if ($method === 'POST' && str_ends_with($url, '/ITILFollowup/')) {
@@ -217,6 +227,107 @@ $transport = static function (string $url, string $method, array $headers = [], 
     }
     throw new RuntimeException('Unexpected GLPI request in test: ' . $method . ' ' . $url);
 };
+
+
+// A private note with the same episode reference must not satisfy the public
+// follow-up requirement. The helper must add and verify a separate public note.
+$privateFollowupTicketId = 998;
+$privateFollowupReference = 'SMNP-RECOVERY-PRIVATE-TEST';
+$ticketFollowups[] = [
+    'id' => 898,
+    'items_id' => $privateFollowupTicketId,
+    'itemtype' => 'Ticket',
+    'content' => 'Private technician note ' . $privateFollowupReference,
+    'is_private' => 1,
+];
+$requestLog = [];
+$privateFollowupResult = app_glpi_ensure_consumable_recovery_followup(
+    $transport, 'https://glpi.test/api.php/v1', ['Session-Token: test'],
+    $privateFollowupTicketId, 'Printer Private Test', 'Black Toner Cartridge',
+    30, 'Vida restante', $privateFollowupReference
+);
+$privateFollowupPosts = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/ITILFollowup/')
+));
+$privateFollowupPublicRows = array_values(array_filter(
+    $ticketFollowups,
+    static fn (array $row): bool => (int) ($row['items_id'] ?? 0) === $privateFollowupTicketId
+        && (int) ($row['is_private'] ?? 1) === 0
+        && str_contains((string) ($row['content'] ?? ''), $privateFollowupReference)
+));
+alert_check(!empty($privateFollowupResult['success']) && count($privateFollowupPosts) === 1 && count($privateFollowupPublicRows) === 1,
+    'A private follow-up with the recovery reference must not be accepted as the required public note.');
+$ticketFollowups = array_values(array_filter($ticketFollowups,
+    static fn (array $row): bool => (int) ($row['items_id'] ?? 0) !== $privateFollowupTicketId
+));
+
+
+// A matching reference with unknown visibility is inconclusive. Do not POST
+// another follow-up because it may already exist as a private/hidden entry.
+$unknownVisibilityTicketId = 997;
+$unknownVisibilityReference = 'SMNP-RECOVERY-UNKNOWN-VISIBILITY';
+$ticketFollowups[] = [
+    'id' => 897,
+    'items_id' => $unknownVisibilityTicketId,
+    'itemtype' => 'Ticket',
+    'content' => 'Existing recovery ' . $unknownVisibilityReference,
+];
+$requestLog = [];
+$unknownVisibilityResult = app_glpi_ensure_consumable_recovery_followup(
+    $transport, 'https://glpi.test/api.php/v1', ['Session-Token: test'],
+    $unknownVisibilityTicketId, 'Printer Visibility Test', 'Black Toner Cartridge',
+    30, 'Vida restante', $unknownVisibilityReference
+);
+$unknownVisibilityPosts = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/ITILFollowup/')
+));
+alert_check(empty($unknownVisibilityResult['success']) && $unknownVisibilityPosts === [],
+    'A matching follow-up without an explicit visibility value must remain pending without a potentially duplicate POST.');
+$ticketFollowups = array_values(array_filter($ticketFollowups,
+    static fn (array $row): bool => (int) ($row['items_id'] ?? 0) !== $unknownVisibilityTicketId
+));
+
+// The lookup must honour GLPI range paging and find a matching public reference
+// on page two without trying to create a second follow-up.
+$paginatedFollowupTicketId = 999;
+$paginatedFollowupReference = 'SMNP-RECOVERY-SECOND-PAGE';
+for ($index = 0; $index < 100; $index++) {
+    $ticketFollowups[] = [
+        'id' => 1000 + $index,
+        'items_id' => $paginatedFollowupTicketId,
+        'itemtype' => 'Ticket',
+        'content' => 'Historical follow-up #' . $index,
+        'is_private' => 0,
+    ];
+}
+$ticketFollowups[] = [
+    'id' => 1100,
+    'items_id' => $paginatedFollowupTicketId,
+    'itemtype' => 'Ticket',
+    'content' => 'Recovery already recorded ' . $paginatedFollowupReference,
+    'is_private' => 0,
+];
+$requestLog = [];
+$paginatedFollowupResult = app_glpi_ensure_consumable_recovery_followup(
+    $transport, 'https://glpi.test/api.php/v1', ['Session-Token: test'],
+    $paginatedFollowupTicketId, 'Printer Pagination Test', 'Black Toner Cartridge',
+    99, 'Vida restante', $paginatedFollowupReference
+);
+$paginatedGetCalls = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'GET' && str_contains($call['url'], '/ITILFollowup/')
+));
+$paginatedPostCalls = array_values(array_filter(
+    $requestLog,
+    static fn (array $call): bool => $call['method'] === 'POST' && str_contains($call['url'], '/ITILFollowup/')
+));
+alert_check(!empty($paginatedFollowupResult['success']) && !empty($paginatedFollowupResult['already_exists'])
+    && count($paginatedGetCalls) === 2 && $paginatedPostCalls === [],
+    'The follow-up lookup must find a public reference on page two and avoid another POST.');
+$ticketFollowups = array_values(array_filter($ticketFollowups,
+    static fn (array $row): bool => (int) ($row['items_id'] ?? 0) !== $paginatedFollowupTicketId));
 
 // First threshold crossing creates one native ticket and its Item_Ticket relation.
 $expectedTicketPercentage = 10;
@@ -870,6 +981,12 @@ $pendingFollowupState = app_glpi_consumable_alert_state($db, 7, app_glpi_consuma
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_followup_pending' && is_array($pendingFollowupState) && ($pendingFollowupState['status'] ?? '') === 'recovered_ticket_followup_pending', 'A rejected follow-up must persist a visible pending state.');
 $failedFollowupCloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $followupRetryTicketId)));
 alert_check($failedFollowupCloseCalls === [] && $ticketStatus === 2, 'A ticket must remain open when the installation follow-up cannot be stored and verified.');
+$ticketCreatesBeforeLowEpisode = $ticketCreates;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerSeven, 7, 61, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$lowEpisodeNewTicketPosts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/Ticket/')));
+alert_check(($result['results'][0]['status'] ?? '') === 'reused_existing_ticket' && (int) ($result['results'][0]['ticket_id'] ?? 0) === $followupRetryTicketId && $ticketCreates === $ticketCreatesBeforeLowEpisode && $lowEpisodeNewTicketPosts === [], 'A pending recovery that falls back below threshold must reuse its still-open ticket, not skip processing or create a duplicate.');
+alert_check(str_contains((string) ($result['results'][0]['message'] ?? ''), 'Forbidden'), 'Reusing an open ticket during a new low episode must preserve the pending recovery diagnostic.');
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerSeven, 7, 61, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 $retryFollowupPuts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $followupRetryTicketId)));
@@ -879,6 +996,38 @@ alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed
 $retryFollowupIndex = array_search($retryFollowupPosts[0], $requestLog, true);
 $retryCloseIndex = array_search($retryFollowupPuts[0], $requestLog, true);
 alert_check(is_int($retryFollowupIndex) && is_int($retryCloseIndex) && $retryFollowupIndex < $retryCloseIndex, 'The retry must preserve follow-up-before-close ordering.');
+
+
+// If a close was pending but an operator later closes the ticket, a subsequent
+// low episode must detect that terminal state and create a new ticket.
+$printerEight = ['id' => 8, 'name' => 'Printer Eight', 'ip_address' => '10.10.1.28'];
+$expectedTicketPercentage = 10;
+$expectedTicketThreshold = 15;
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerEight, 8, 62, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$manuallyClosedPendingTicketId = (int) ($result['results'][0]['ticket_id'] ?? 0);
+alert_check($manuallyClosedPendingTicketId > 0, 'The terminal pending scenario must start with a tracked consumable ticket.');
+$ticketPutShouldFail = true;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerEight, 8, 62, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_close_pending',
+    'A rejected close must leave a retryable recovered-ticket close state.');
+$ticketStatus = 6; // Simulate an operator closing the pending ticket in GLPI.
+$createsBeforeTerminalLow = $ticketCreates;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(10), $printerData, $printerEight, 8, 62, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$terminalLowTicketPosts = array_values(array_filter($requestLog,
+    static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/Ticket/')));
+$terminalLowOldTicketPuts = array_values(array_filter($requestLog,
+    static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $manuallyClosedPendingTicketId)));
+alert_check($ticketCreates === $createsBeforeTerminalLow + 1
+    && count($terminalLowTicketPosts) === 1
+    && ($result['results'][0]['status'] ?? '') === 'created_linked'
+    && (int) ($result['results'][0]['ticket_id'] ?? 0) !== $manuallyClosedPendingTicketId
+    && $terminalLowOldTicketPuts === [],
+    'A pending ticket that became terminal must be cleared before creating the next low-episode ticket.');
+$ticketStatus = 2;
 
 // The activation and recovery thresholds are independently adjustable in settings.
 $customThresholdConfig = $config;

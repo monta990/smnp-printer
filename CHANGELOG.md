@@ -2,7 +2,14 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.66:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.67:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.67 - 2026-12-23
+
+- La conciliación de tickets pendientes ya no bloquea un nuevo episodio bajo: consulta el estado del ticket anterior, lo reutiliza si sigue abierto y crea un ticket nuevo solo después de comprobar que el anterior está resuelto/cerrado.
+- El seguimiento de recuperación solo se considera válido cuando GLPI confirma que es público. La búsqueda paginada de `ITILFollowup` respeta `range` y evita duplicar notas.
+- Se amplían las pruebas para seguimiento privado, paginación, reintento, ticket terminal durante un nuevo episodio, permisos de configuración y documentación de perfiles PHP separados.
+- No requiere migración; el esquema SQLite permanece en 14.
 
 ## 1.1.66 - 2026-12-23
 

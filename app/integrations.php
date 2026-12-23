@@ -6815,14 +6815,27 @@ function app_glpi_ensure_consumable_recovery_followup(
             $json = $response['json'];
             $rawCollection = isset($json['data']) && is_array($json['data']) ? $json['data'] : $json;
             $rawCount = is_array($rawCollection) ? count($rawCollection) : 0;
+            $unknownVisibilityMatch = false;
             foreach (app_glpi_sync_child_rows($json) as $row) {
                 $existingContent = $row['content'] ?? $row['content_html'] ?? '';
-                if (is_string($existingContent)) {
-                    $plainContent = html_entity_decode(strip_tags($existingContent), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                    if (str_contains($plainContent, $reference)) {
-                        return ['success' => true, 'exists' => true, 'message' => 'El seguimiento previo de esta recuperación ya existe en GLPI.'];
-                    }
+                if (!is_string($existingContent)) {
+                    continue;
                 }
+                $plainContent = html_entity_decode(strip_tags($existingContent), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                if (!str_contains($plainContent, $reference)) {
+                    continue;
+                }
+
+                // Only an explicitly public follow-up satisfies the pre-close requirement.
+                // Unknown visibility is inconclusive: do not risk posting a duplicate.
+                $visibility = filter_var($row['is_private'] ?? null, FILTER_VALIDATE_INT);
+                if ($visibility === 0) {
+                    return ['success' => true, 'exists' => true, 'message' => 'El seguimiento público previo de esta recuperación ya existe en GLPI.'];
+                }
+                if ($visibility === false || $visibility === null || !in_array((int) $visibility, [0, 1], true)) {
+                    $unknownVisibilityMatch = true;
+                }
+                // A private match does not count as present; continue paging for a public copy.
             }
 
             $total = app_glpi_response_collection_total($response);
@@ -6830,10 +6843,14 @@ function app_glpi_ensure_consumable_recovery_followup(
                 if ($rawCount >= $pageSize) {
                     return ['success' => false, 'exists' => false, 'message' => 'GLPI devolvió una página completa de seguimientos sin totalcount ni Content-Range; no se enviará un POST que pudiera duplicarse.'];
                 }
-                return ['success' => true, 'exists' => false, 'message' => 'No se encontró el seguimiento de esta recuperación.'];
+                return $unknownVisibilityMatch
+                    ? ['success' => false, 'exists' => false, 'message' => 'GLPI devolvió un seguimiento coincidente sin visibilidad verificable; se mantiene pendiente para evitar una nota duplicada.']
+                    : ['success' => true, 'exists' => false, 'message' => 'No se encontró el seguimiento de esta recuperación.'];
             }
             if ($offset + $rawCount >= $total) {
-                return ['success' => true, 'exists' => false, 'message' => 'No se encontró el seguimiento de esta recuperación.'];
+                return $unknownVisibilityMatch
+                    ? ['success' => false, 'exists' => false, 'message' => 'GLPI devolvió un seguimiento coincidente sin visibilidad verificable; se mantiene pendiente para evitar una nota duplicada.']
+                    : ['success' => true, 'exists' => false, 'message' => 'No se encontró el seguimiento de esta recuperación.'];
             }
             if ($rawCount === 0) {
                 return ['success' => false, 'exists' => false, 'message' => 'GLPI informó más seguimientos de los que devolvió; no se enviará un POST ambiguo.'];
@@ -7042,8 +7059,10 @@ function app_glpi_process_consumable_alerts(
             && (int) ($existing['glpi_ticket_linked'] ?? 0) === 1;
         $triggeredAt = is_array($existing) ? (string) ($existing['triggered_at'] ?? $now) : $now;
         $recoveredAt = is_array($existing) ? (($existing['recovered_at'] ?? null) !== null ? (string) $existing['recovered_at'] : null) : null;
-        $lastError = '';
         $status = (string) ($existing['status'] ?? 'normal');
+        $lastError = in_array($status, ['recovered_link_pending', 'recovered_ticket_close_pending', 'recovered_ticket_followup_pending'], true)
+            ? (string) ($existing['last_error'] ?? '')
+            : '';
         $ticketReadForRecovery = null;
         $ticketRelationForRecovery = null;
         $legacyTicketDiscarded = false;
@@ -7365,32 +7384,9 @@ function app_glpi_process_consumable_alerts(
             continue;
         }
 
-        if ($isPendingClosure && $percentage <= $supplyThreshold) {
-            // Keep a failed recovery outcome visible even when the supply falls
-            // back to/below the trigger. A later low-alert transition may replace
-            // this pending state, but a plain healthy/band reading must not hide it.
-            $pendingMessage = (string) ($existing['last_error'] ?? '');
-            if ($pendingMessage === '') {
-                $pendingMessage = 'El cierre del ticket #' . (string) $ticketId
-                    . ' sigue pendiente; la lectura regresó al umbral de alerta. Revisa el ticket en GLPI.';
-            }
-            $persistAlertState(
-                $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-                false, $ticketId, $ticketLinked, $status, $pendingMessage,
-                $triggeredAt, $recoveredAt, false, $legacyUnbound ? null : $glpiPrinterId
-            );
-            $results[] = [
-                'consumable' => $name,
-                'percentage' => (int) $percentage,
-                'threshold' => $supplyThreshold,
-                'direction' => $percentageDirection,
-                'percentage_label' => $percentageLabel,
-                'status' => $status,
-                'ticket_id' => $ticketId,
-                'message' => $pendingMessage . ' No se descartó el resultado pendiente.',
-            ];
-            continue;
-        }
+        // A pending recovery that falls back to the low threshold must reach the
+        // ordinary previous-ticket check: reuse an open ticket, or clear a terminal
+        // ticket before creating a new low episode.
 
         if ($hasNotReachedThreshold) {
             // Between trigger and recovery levels: preserve an already active episode.
@@ -7455,7 +7451,7 @@ function app_glpi_process_consumable_alerts(
         $shouldVerifyPreviousTicket = $ticketId !== null && (
             !$wasLow || in_array($status, [
                 'recovered', 'recovered_link_pending', 'recovered_ticket_close_pending',
-                'recovered_ticket_closed', 'recovered_ticket_solved',
+                'recovered_ticket_followup_pending', 'recovered_ticket_closed', 'recovered_ticket_solved',
                 'recovered_ticket_missing', 'ticket_creation_disabled',
             ], true)
         );
@@ -7470,6 +7466,7 @@ function app_glpi_process_consumable_alerts(
                 $ticketLinked = false;
                 $clearPreviousTicket = true;
                 $wasLow = false;
+                $lastError = '';
                 $triggeredAt = $now;
                 $recoveredAt = null;
             }
