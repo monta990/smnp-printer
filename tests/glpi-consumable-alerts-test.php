@@ -27,6 +27,8 @@ alert_check(is_string($integrationSource) && str_contains($integrationSource, "a
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "remaining_space"), 'Canon MF1538C II waste-toner free space must be represented separately from receptacle fill.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'exclusivamente GLPI REST API V1'), 'Settings must display the REST V1-only integration.');
 alert_check(is_string($settingsSource) && str_contains($settingsSource, 'glpi_consumable_alert_recovery_threshold'), 'Settings must expose the consumable recovery threshold.');
+alert_check(is_string($settingsSource) && preg_match('/name="glpi_consumable_alert_threshold" min="1" max="99"/', $settingsSource) === 1, 'Activation threshold input must cap at 99%.');
+alert_check(is_string($settingsSource) && str_contains($settingsSource, '$consumableAlertThreshold > 99'), 'Server-side validation must reject a 100% activation threshold.');
 alert_check(is_string($settingsSource) && preg_match('/name="glpi_consumable_alert_recovery_threshold" min="1"/', $settingsSource) === 1, 'The recovery threshold browser minimum must remain stable when the trigger changes.');
 alert_check(is_string($integrationSource) && str_contains($integrationSource, "'consumable_alert_recovery_threshold'"), 'GLPI sync configuration must carry the configurable recovery threshold.');
 alert_check(is_string($migrationSource) && str_contains($migrationSource, 'glpi_consumable_alert_state'), 'The migration must create local alert state.');
@@ -69,7 +71,8 @@ $config = [
 ];
 
 $threshold100Config = $config;
-$threshold100Config['consumable_alert_threshold'] = 100;
+$threshold100Config['consumable_alert_threshold'] = 99;
+$threshold100Config['consumable_alert_recovery_threshold'] = 100;
 $supply = static fn (int $percentage): array => [[
     'index' => '1.1.1',
     'type' => 3,
@@ -598,15 +601,14 @@ $result = app_glpi_process_consumable_alerts($db, $config, $otherClassWasteType,
 alert_check($ticketCreates === 6, 'Supply type 4 must not change remaining-life semantics when the class is not receptacleThatIsFilled.');
 alert_check(($result['results'][0]['direction'] ?? '') === 'remaining', 'Only the MIB supply class, not its separate type value, determines fill direction.');
 
-// A threshold of 100% must still trigger at a 100% reading; the recovery
-// condition must not consume the same reading before the alert branch.
+// Activation is capped at 99%; a recovery level of 100% remains valid.
 $threshold100Db = new PDO('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
 $threshold100Db->exec('PRAGMA foreign_keys = ON');
 $threshold100Db->exec('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
-$threshold100Db->exec("INSERT INTO printers (id, name) VALUES (6, 'Threshold One Hundred')");
+$threshold100Db->exec("INSERT INTO printers (id, name) VALUES (6, 'Threshold Ninety-Nine')");
 $threshold100Db->exec(<<<'SQL'
     CREATE TABLE glpi_sync_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -619,22 +621,19 @@ SQL);
 $migration['up']($threshold100Db);
 $identityMigration['up']($threshold100Db);
 $assetBindingMigration['up']($threshold100Db);
-$expectedTicketPercentage = 100;
-$expectedTicketThreshold = 100;
-$before100 = $ticketCreates;
-$result100 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check($ticketCreates === $before100 + 1, 'With threshold 100, a 100% measured reading must create one alert ticket; before=' . $before100 . ', after=' . $ticketCreates . ', result=' . json_encode($result100['results'] ?? null) . ', failures=' . (int) ($result100['failures'] ?? -1) . ', message=' . (string) ($result100['message'] ?? ''));
-$threshold100Result = $result100['results'][0] ?? [];
-alert_check(
-    in_array((string) ($threshold100Result['status'] ?? ''), ['created_linked', 'created_link_pending'], true)
-        && (int) ($threshold100Result['ticket_id'] ?? 0) > 0,
-    'A 100% trigger must create a ticket with a verified ID; result=' . json_encode($threshold100Result)
-);
+$expectedTicketPercentage = 99;
+$expectedTicketThreshold = 99;
+$ticketStatus = 2;
 $requestLog = [];
-$result100Repeat = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold One Hundred'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-$threshold100State = app_glpi_consumable_alert_state($threshold100Db, 6, app_glpi_consumable_alert_key($supply(100)[0]));
-$threshold100Puts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT'));
-alert_check($threshold100Puts === [] && is_array($threshold100State) && (int) $threshold100State['is_low'] === 1, 'A 100% trigger cannot rearm because a reading cannot exceed the activation threshold.');
+$before99 = $ticketCreates;
+$result99 = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(99), $printerData, ['id' => 6, 'name' => 'Threshold Ninety-Nine'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$threshold99TicketId = (int) ($result99['results'][0]['ticket_id'] ?? 0);
+alert_check($ticketCreates === $before99 + 1 && $threshold99TicketId > 0, 'A 99% activation threshold must create a ticket at 99% remaining.');
+$requestLog = [];
+$expectedTicketPercentage = 100;
+$result100Recovery = app_glpi_process_consumable_alerts($threshold100Db, $threshold100Config, $supply(100), $printerData, ['id' => 6, 'name' => 'Threshold Ninety-Nine'], 6, 60, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$threshold99CloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && str_ends_with($call['url'], '/Ticket/' . $threshold99TicketId)));
+alert_check(count($threshold99CloseCalls) === 1 && ($result100Recovery['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A 100% recovery threshold must close the ticket created under a 99% activation threshold.');
 
 // Legacy migration rows have no glpi_printer_id. Keep an ambiguous creation
 // marker active and never POST another Ticket just because migration 013 bound
@@ -721,6 +720,69 @@ $legacyUnlinkedState = app_glpi_consumable_alert_state($db, 2, $legacyUnlinkedKe
 alert_check($unsafeLegacyAdoptionWrites === [], 'An unbound low-alert legacy ticket without an exact relation must not be closed or linked to the current asset.');
 alert_check(($result['results'][0]['status'] ?? '') === 'existing_ticket_link_pending', 'An unbound low-alert legacy ticket without an exact relation must remain visibly pending.');
 alert_check(is_array($legacyUnlinkedState) && ($legacyUnlinkedState['glpi_printer_id'] ?? null) === null, 'Read-only legacy adoption must preserve the unknown original asset binding.');
+
+// A solved unbound legacy ticket must not produce a duplicate while the
+// same consumable episode remains low; a new ticket is allowed only after recovery.
+$legacySolvedSupply = [[
+    'index' => '7.1.10',
+    'type' => 3,
+    'class' => 3,
+    'description' => 'Legacy Solved Toner',
+    'colorant' => 'black',
+    'percentage' => 10,
+]];
+$legacySolvedKey = app_glpi_consumable_alert_key($legacySolvedSupply[0]);
+$legacySolvedTicket = 1890;
+app_glpi_store_consumable_alert_state(
+    $db, 2, $legacySolvedKey, 'Legacy Solved Toner', 10, 15, true,
+    $legacySolvedTicket, false, 'created_linked', '', '2026-12-15 12:00:00', null, false, null
+);
+$db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 2 AND consumable_key = ' . $db->quote($legacySolvedKey));
+$ticketStatus = 5;
+$requestLog = [];
+$beforeSolvedLegacyTickets = $ticketCreates;
+$result = app_glpi_process_consumable_alerts($db, $config, $legacySolvedSupply, $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$legacySolvedPosts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/Ticket/')));
+$legacySolvedState = app_glpi_consumable_alert_state($db, 2, $legacySolvedKey);
+alert_check($ticketCreates === $beforeSolvedLegacyTickets && $legacySolvedPosts === [], 'A solved unbound legacy ticket must not create a duplicate while the current episode remains low.');
+alert_check(is_array($legacySolvedState) && (int) $legacySolvedState['is_low'] === 1 && ($legacySolvedState['glpi_ticket_id'] ?? null) === null && ($legacySolvedState['status'] ?? '') === 'legacy_ticket_solved', 'The old ticket reference must clear while the local episode remains active.');
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $legacySolvedSupply, $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$legacySolvedRepeatPosts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/Ticket/')));
+alert_check($ticketCreates === $beforeSolvedLegacyTickets && $legacySolvedRepeatPosts === [], 'Repeated low readings must not create duplicate tickets for the terminal legacy episode.');
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(25), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$legacySolvedState = app_glpi_consumable_alert_state($db, 2, $legacySolvedKey);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered' && is_array($legacySolvedState) && (int) $legacySolvedState['is_low'] === 0, 'The terminal legacy episode must rearm after the recovery threshold is reached.');
+$expectedTicketPercentage = 10;
+$expectedTicketThreshold = 15;
+$result = app_glpi_process_consumable_alerts($db, $config, $legacySolvedSupply, $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check($ticketCreates === $beforeSolvedLegacyTickets + 1 && ($result['results'][0]['status'] ?? '') === 'created_linked', 'A new low episode after recovery may create one new ticket.');
+
+// A recovered unbound legacy ticket with no exact relation is a manual-review
+// warning, not a recurring technical failure when GLPI successfully confirms absence.
+$legacyRecoveredSupply = [[
+    'index' => '7.1.11',
+    'type' => 3,
+    'class' => 3,
+    'description' => 'Legacy Recovered Toner',
+    'colorant' => 'black',
+    'percentage' => 30,
+]];
+$legacyRecoveredKey = app_glpi_consumable_alert_key($legacyRecoveredSupply[0]);
+$legacyRecoveredTicket = 1891;
+app_glpi_store_consumable_alert_state(
+    $db, 2, $legacyRecoveredKey, 'Legacy Recovered Toner', 30, 15, false,
+    $legacyRecoveredTicket, false, 'recovered', '', '2026-12-15 13:00:00', '2026-12-15 13:30:00', false, null
+);
+$db->exec('UPDATE glpi_consumable_alert_state SET glpi_printer_id = NULL WHERE printer_id = 2 AND consumable_key = ' . $db->quote($legacyRecoveredKey));
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $legacyRecoveredSupply, $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_link_pending' && (int) ($result['failures'] ?? -1) === 0, 'A successful GLPI read confirming no exact legacy relation must remain pending without incrementing failures.');
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $legacyRecoveredSupply, $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_link_pending' && (int) ($result['failures'] ?? -1) === 0, 'Repeated manual-review warnings must not become recurring technical failures.');
+
 
 // A definitive 4xx rejection can be retried on the next ordinary sync after permissions are fixed.
 $expectedTicketPercentage = 10;

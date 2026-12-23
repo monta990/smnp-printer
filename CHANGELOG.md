@@ -6,39 +6,17 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 
 ## 1.1.65 - 2026-12-23
 
-- La adopción de tickets heredados sin activo GLPI guardado ahora es de solo lectura: únicamente se adopta cuando ya existe una relación exacta `Item_Ticket`; no se crea un vínculo nuevo con una impresora cuya identidad original no puede probarse.
-- Los cierres pendientes se reintentan en la siguiente sincronización mientras la lectura permanezca por encima del umbral de activación, incluso si todavía está en la banda de histéresis y no ha vuelto a alcanzar el umbral de recuperación. La advertencia permanece visible hasta resolver el vínculo/cierre o iniciar un nuevo episodio bajo el umbral.
-- Antes del `PUT Ticket/{id}` se vuelve a leer el ticket para respetar un estado resuelto/cerrado que ya haya guardado un técnico. La lectura y escritura siguen sin ser atómicas: una modificación que ocurra después de la lectura final puede competir con el cierre.
-- Se documentan el permiso de actualización de `Ticket`, la condición de lectura para el cierre retroactivo y la excepción del umbral de activación 100%.
-- Se corrige el mínimo HTML del umbral de recuperación para no bloquear combinaciones válidas al cambiar el umbral de alerta.
+- Se consolida en esta entrega el ciclo de tickets automáticos por consumibles: creación idempotente, asociación nativa `Item_Ticket`, cierre al recuperar el consumible, verificación posterior del estado 6 y distinción entre tickets resueltos (5) y cerrados (6).
+- Las filas históricas ya marcadas `recovered` se reconcilian cuando la lectura SNMP alcanza el umbral de recuperación. Antes de cerrar se consulta el ticket y se verifica la relación exacta con la impresora GLPI asignada; nunca se crea una relación retroactiva si el activo original no puede probarse.
+- Aviso operativo: una fila histórica `recovered` con un ticket abierto y vínculo exacto se cerrará en la primera sincronización que alcance recuperación, incluso si un técnico lo dejó abierto o lo reabrió antes de instalar esta versión. Revisar esos tickets antes del despliegue.
+- Los tickets heredados sin activo asociado se adoptan únicamente cuando GLPI confirma que la relación exacta ya existe. Si se confirma que el vínculo no existe, el caso permanece como advertencia de revisión manual, pero no suma un fallo técnico en cada sincronización; los errores reales de consulta sí se contabilizan.
+- Si un ticket heredado sin activo guardado ya estaba resuelto o cerrado mientras el consumible continúa bajo, se limpia su referencia y se conserva activo el episodio local. No se genera un ticket sustituto hasta alcanzar recuperación y comenzar un nuevo episodio bajo.
+- Los cierres o vínculos pendientes se reintentan en sincronizaciones posteriores mientras la lectura siga por encima del umbral de activación, incluso en la banda de histéresis. Antes del PUT de cierre se vuelve a leer el ticket; la secuencia GET/PUT no es atómica y conserva una ventana de concurrencia documentada.
+- Los estados de vínculo no verificable, cierre pendiente y ticket heredado terminal quedan visibles como advertencias. Después de confirmar un cierre en esta versión, una reapertura manual posterior no provoca otro PUT para el mismo episodio.
+- Los umbrales se configuran por separado: activación predeterminada 15% (rango 1–99%) y recuperación predeterminada 25% (rango 1–100%, siempre superior a la activación). Es posible usar activación al 99% y recuperación al 100%.
+- La cuenta técnica GLPI necesita permisos para crear, leer y actualizar `Ticket`, crear `Item_Ticket` y leer `Printer`. La validación del permiso de cierre y el comportamiento en una instancia GLPI real siguen siendo comprobaciones previas al despliegue.
+- El caso real Canon imageFORCE 1643/P (T06 Black al 99%, Printer #7, ticket #1597) y las rutas de adopción heredada, ticket terminal sin duplicado, reintento, concurrencia y umbrales independientes quedan cubiertos por regresiones.
 - Versión de aplicación: 1.1.65; esquema SQLite: 14 (sin migración).
-
-## 1.1.64 - 2026-12-23
-
-- Las filas históricas que ya estaban en estado recovered ahora se reconcilian retroactivamente: si conservan un ticket abierto, el nivel actual alcanza el umbral de recuperación y GLPI confirma el vínculo exacto Item_Ticket con la misma impresora, se cierra el ticket existente sin crear otro.
-- Para filas heredadas sin activo GLPI guardado, solo se cierra cuando ya existe la relación exacta Item_Ticket con la impresora actual; nunca se crea un vínculo retroactivo cuando el activo original no puede probarse. El caso real Canon imageFORCE 1643/P, tóner T06 negro al 99% y ticket #1597 queda cubierto por regresión.
-- Después de un cierre verificado no se vuelve a cerrar el ticket en sincronizaciones posteriores; se respeta una reapertura manual. Los estados GLPI 5 (resuelto) y 6 (cerrado) se distinguen y los fallos ambiguos se verifican mediante GET.
-- Se habilita la configuración independiente del umbral de activación (15% predeterminado) y el umbral de recuperación (25% predeterminado) desde Configuración → GLPI. La histéresis deja de ser un valor fijo en el código.
-- Se agregan pruebas para el cierre retroactivo seguro, bloqueo de tickets históricos sin vínculo verificable, reapertura manual y umbrales de activación/recuperación personalizados.
-- Versión de aplicación: 1.1.64; esquema SQLite: 14 (sin migración).
-
-## 1.1.63 - 2026-12-23
-
-- El cierre automático solo se ejecuta en la transición de alerta activa (consumible bajo el umbral) a recuperación, o cuando una relación/cierre quedó explícitamente pendiente. Las filas ya recuperadas por 1.1.61 no se cierran retroactivamente.
-- Después de un cierre confirmado no se vuelve a enviar un PUT en sincronizaciones saludables posteriores; si un técnico reabre el ticket, SMNP Printer respeta esa decisión. Los pendientes de relación o cierre sí se reintentan en la siguiente sincronización.
-- Los tickets en estado GLPI 5 se informan como resueltos y los de estado 6 como cerrados. Tras una excepción o respuesta ambigua al PUT, se consulta el ticket para saber si GLPI alcanzó a confirmar el estado 6.
-- Si cambia la asociación de una impresora local a otro activo GLPI, se elimina la referencia al ticket del activo anterior y no se intenta cerrar ni volver a vincular ese ticket.
-- Los estados `recovered_link_pending` y `recovered_ticket_close_pending` se muestran como advertencias en el diagnóstico.
-- Se añadieron pruebas de reapertura manual, filas recuperadas heredadas, cambio de activo, reintento tras rechazo, lectura posterior sin estado 6, PUT ambiguo y distinción entre resuelto y cerrado.
-- Versión de aplicación: 1.1.63; esquema SQLite: 14 (sin migración).
-
-## 1.1.62 - 2026-12-23
-
-- Al recuperarse un consumible por encima de la histéresis (por ejemplo, al sustituir el tóner o la pieza que originó la alerta), se cierra el ticket GLPI registrado para ese episodio.
-- El cierre se limita al ID de ticket guardado para la pareja impresora/consumible y solo se intenta después de confirmar mediante GET que el ticket sigue accesible y que su relación nativa Item_Ticket apunta a esa misma impresora.
-- El estado se actualiza a cerrado mediante REST V1 y se vuelve a consultar con GET; solo se informa como cerrado cuando GLPI confirma el estado 6. Los tickets ya resueltos/cerrados no se modifican y los fallos de enlace/cierre quedan visibles como pendientes sin ocultar la recuperación de telemetría.
-- Se añadieron pruebas de cierre, confirmación por lectura posterior e idempotencia en sincronizaciones saludables repetidas.
-- Versión de aplicación: 1.1.62; esquema SQLite: 14 (sin migración).
 
 ## 1.1.61 - 2026-12-19
 
