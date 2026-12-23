@@ -6860,7 +6860,6 @@ function app_glpi_process_consumable_alerts(
                                 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
                                 'verified_by_readback' => true,
                             ];
-
                         } else {
                             // A relation to another asset or an inconclusive read
                             // must not trigger a second Ticket POST or cross-link.
@@ -6905,22 +6904,6 @@ function app_glpi_process_consumable_alerts(
 
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
-
-        // A migration-013 legacy row can only be closed after adoption verifies
-        // its original ticket and exact Printer relation. Do that here, after
-        // recovery has been evaluated, and before normal recovery processing.
-        if ($hasRecovered && $legacyUnbound && $ticketId !== null && $ticketLinked) {
-            $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
-            if (!empty($close['success'])) {
-                if (isset($close['write'])) $writes[] = $close['write'];
-                $status = (string) ($close['status'] ?? $status);
-                $lastError = '';
-            } else {
-                $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket heredado recuperado.');
-                $failures++;
-            }
-        }
-
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
         if ($hasRecovered) {
