@@ -382,6 +382,8 @@ $wasteSupply = static fn (int $percentage): array => [[
 $printerThree = ['id' => 3, 'name' => 'Printer Three', 'ip_address' => '10.10.1.22'];
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(84), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 3, 'A class-4 receptacle with 84% free space must not trigger a 15%-remaining alert.');
+$expectedTicketPercentage = 15;
+$expectedTicketThreshold = 15;
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(15), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 4, 'A class-4 receptacle at 15% free space must trigger one ticket.');
 $class4ActiveState = app_glpi_consumable_alert_state($db, 3, app_glpi_consumable_alert_key($wasteSupply(15)[0]));
@@ -465,6 +467,8 @@ $otherClassWasteType = [[
     'description' => 'Waste Toner Type, but consumed-class row',
     'percentage' => 10,
 ]];
+$expectedTicketPercentage = 10;
+$expectedTicketThreshold = 15;
 $result = app_glpi_process_consumable_alerts($db, $config, $otherClassWasteType, $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === 6, 'Supply type 4 must not change remaining-life semantics when the class is not receptacleThatIsFilled.');
 alert_check(($result['results'][0]['direction'] ?? '') === 'remaining', 'Only the MIB supply class, not its separate type value, determines fill direction.');
