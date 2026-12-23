@@ -7712,13 +7712,6 @@ function app_glpi_process_consumable_alerts(
             continue;
         }
 
-        // Persist a creating marker before the external POST. If the IIS worker
-        // stops after GLPI creates the ticket, a later poll must not create a duplicate.
-        $persistAlertState(
-            $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
-            true, null, false, 'creating', '', $triggeredAt, null, $clearPreviousTicket
-        );
-
         $printerName = trim((string) ($printerData['name'] ?? $sourcePrinter['name'] ?? ''));
         if ($printerName === '') {
             $printerName = 'Impresora GLPI #' . $glpiPrinterId;
@@ -7765,6 +7758,15 @@ function app_glpi_process_consumable_alerts(
             app_glpi_profile_ticket_category($db, $localPrinterId)
         );
         $ticketPayload = json_encode(['input' => $ticketInput], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+        // All local ticket fields and the JSON payload are ready before persisting
+        // the marker. A local preparation error therefore leaves the episode retryable.
+        // The marker still precedes the external POST to prevent duplicate tickets
+        // if GLPI commits the request but the worker loses the response.
+        $persistAlertState(
+            $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
+            true, null, false, 'creating', '', $triggeredAt, null, $clearPreviousTicket
+        );
 
         try {
             $ticketResponse = $request($base . '/Ticket/', 'POST', $headers, $ticketPayload);

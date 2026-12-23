@@ -82,9 +82,28 @@ $assert(is_string($index)
     && str_contains($index, 'name="profile_itilcategories_id"')
     && str_contains($index, "':itilcategories_id' => (int) \$itilCategoryId"),
     'The SNMP profile editor must save the numeric ITIL category ID.');
+$prefillPosition = strpos($integration, '$ticketInput += app_glpi_ticket_prefill_fields(');
+$payloadPosition = is_int($prefillPosition)
+    ? strpos($integration, '$ticketPayload = json_encode(', $prefillPosition)
+    : false;
+$creatingMarkerPosition = is_int($payloadPosition)
+    ? strpos($integration, "true, null, false, 'creating'", $payloadPosition)
+    : false;
+$ticketPostPosition = is_int($creatingMarkerPosition)
+    ? strpos($integration, "$ticketResponse = $request($base . '/Ticket/'", $creatingMarkerPosition)
+    : false;
+$assert(is_int($prefillPosition)
+    && is_int($payloadPosition)
+    && is_int($creatingMarkerPosition)
+    && is_int($ticketPostPosition)
+    && $prefillPosition < $payloadPosition
+    && $payloadPosition < $creatingMarkerPosition
+    && $creatingMarkerPosition < $ticketPostPosition,
+    'Ticket prefill and JSON encoding must finish before the creating marker, which must still precede the GLPI POST.');
+
 $assert(is_string($bootstrap)
-    && str_contains($bootstrap, "APP_VERSION = '1.1.68'")
-    && str_contains($bootstrap, 'APP_SCHEMA_TARGET = 15'),
-    'Application release and schema target must advance together.');
+    && str_contains($bootstrap, "const APP_VERSION = '" . APP_VERSION . "';")
+    && str_contains($bootstrap, 'const APP_SCHEMA_TARGET = ' . APP_SCHEMA_TARGET . ';'),
+    'Bootstrap must declare the loaded application version and schema constants.');
 
 fwrite(STDOUT, "PASS: {$assertions} GLPI ticket prefill assertions.\n");

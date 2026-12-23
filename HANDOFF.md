@@ -7,6 +7,7 @@
 - Each SNMP profile can specify an ITIL category ID. A positive configured ID is written to `Ticket.itilcategories_id`; zero leaves GLPI's default category unchanged.
 - Ticket actors use GLPI REST V1's native `_users_id_requester` and `_users_id_assign` input fields. Missing asset actors/location are omitted rather than replaced with the API integration user or local location.
 - Shared prefill logic is used by both ticket flows and covered by `glpi-ticket-prefill-test.php`. Configure a category that exists and is available within the Printer asset's entity.
+- The consumable path resolves profile category, ticket actors/location and encodes the complete JSON request before persisting `creating`; a local preparation exception leaves the prior alert state retryable, while the marker remains before the network POST.
 - A pending recovery that falls back below the activation threshold now reaches the ordinary previous-ticket status check. An open ticket is reused; a terminal ticket is cleared before a new low episode creates its own ticket.
 - A recovery follow-up only counts as present when it is public (`is_private=0`) and its stable episode reference is found. Follow-up lookup honors GLPI `range` pagination.
 - Settings permissions guidance lists ITILFollowup read/create. README documents separate PHP CLI configurations for native-SNMP and mocked-SNMP suites, and packaged maintenance links point to repository documents.
