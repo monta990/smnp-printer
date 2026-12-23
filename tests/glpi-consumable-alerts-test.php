@@ -205,7 +205,14 @@ $row = app_glpi_consumable_alert_state($db, 1, app_glpi_consumable_alert_key($su
 alert_check(is_array($row) && (int) $row['is_low'] === 0, 'Recovery above hysteresis should rearm the alert.');
 $closeCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
 alert_check(count($closeCalls) === 1, 'Recovering the tracked consumable must close exactly its associated GLPI ticket.');
-alert_check(str_contains(json_encode($result['writes'] ?? []), 'Ticket/100'), 'The verified ticket close must be included in the sync write report.');
+$closeWrite = array_values(array_filter(
+    $result['writes'] ?? [],
+    static fn (array $write): bool => ($write['method'] ?? '') === 'PUT'
+        && ($write['resource'] ?? '') === 'Ticket/100'
+        && (int) ($write['fields']['status'] ?? 0) === 6
+        && !empty($write['verified_by_readback'])
+));
+alert_check(count($closeWrite) === 1, 'The verified ticket close must be included in the sync write report.');
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'Recovery result must report the closed ticket state.');
 
 // A second healthy sync must not repeat the ticket close.
