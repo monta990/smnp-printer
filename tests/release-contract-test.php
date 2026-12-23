@@ -8,6 +8,10 @@ $assert(preg_match('/^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-
 $readme = file_get_contents($root . '/README.md');
 $assert(is_string($readme) && preg_match('/^\\*\\*Versión:\\*\\*/mi', $readme) !== 1, 'README must describe the product without embedding a release version.');
 $assert(is_string($readme) && !str_contains($readme, 'APP_VERSION'), 'README must remain independent of application release metadata.');
+$assert(is_string($readme) && preg_match('/<img[^>]+src="logo\\.png"/i', $readme) === 1, 'README must render the bundled root logo.');
+$assert(is_file($root . '/logo.png'), 'The README logo asset must exist in the repository.');
+$packageScript = file_get_contents($root . '/.github/scripts/build-package.sh');
+$assert(is_string($packageScript) && str_contains($packageScript, 'README.md CHANGELOG.md logo.png'), 'The deployment ZIP must include the README logo.');
 $migrations = [];
 foreach (glob($root . '/database/migrations/*.php') ?: [] as $file) {
     if (preg_match('/^([0-9]{3})_[A-Za-z0-9_-]+\\.php$/', basename($file), $m) !== 1) continue;

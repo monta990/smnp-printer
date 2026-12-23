@@ -50,7 +50,7 @@ for directory in app bin database public scripts; do
     cp -a "$ROOT/$directory" "$STAGE/$directory"
 done
 
-for file in README.md CHANGELOG.md; do
+for file in README.md CHANGELOG.md logo.png; do
     if [[ ! -f "$ROOT/$file" ]]; then
         echo "Required package document is missing: $file" >&2
         exit 1
@@ -84,6 +84,7 @@ required_entries=(
     "$PACKAGE_NAME/storage/README.txt"
     "$PACKAGE_NAME/README.md"
     "$PACKAGE_NAME/CHANGELOG.md"
+    "$PACKAGE_NAME/logo.png"
 )
 
 for entry in "${required_entries[@]}"; do
