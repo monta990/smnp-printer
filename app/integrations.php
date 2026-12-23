@@ -6917,6 +6917,18 @@ function app_glpi_process_consumable_alerts(
 
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
+
+        // Legacy rows can become asset-bound during this same healthy sync.
+        // The adoption path above verifies their ticket and exact Printer
+        // relation; close the original tracked ticket before entering recovery.
+        if ($hasRecovered && $legacyUnbound && $ticketId !== null && $ticketLinked) {
+            $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
+            if (!empty($close['success']) && isset($close['write'])) {
+                $writes[] = $close['write'];
+            } elseif (empty($close['success'])) {
+                $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket heredado recuperado.');
+            }
+        }
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
         if ($hasRecovered) {
