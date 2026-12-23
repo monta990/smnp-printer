@@ -331,9 +331,16 @@ alert_check($ticketCreates === $ticketCountBeforeRecovery, 'Correcting the class
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A legacy false 100%-full alert must rearm and close its tracked ticket at 100% free space.');
 alert_check($itemTicketCreates === $itemTicketCountBeforeRecovery + 1, 'Recovery must repair a legacy ticket relation that is missing in GLPI.');
 alert_check(($result['writes'][0]['verified_by_readback'] ?? false) === true, 'A repaired legacy ticket relation must be confirmed by GET.');
+$legacyCloseWrites = array_values(array_filter(
+    $result['writes'] ?? [],
+    static fn (array $write): bool => ($write['method'] ?? '') === 'PUT'
+        && ($write['resource'] ?? '') === 'Ticket/' . $legacyTicketId
+));
 alert_check(
-    count(array_filter($result['writes'] ?? [], static fn (array $write): bool => ($write['resource'] ?? '') === 'Ticket/' . $legacyTicketId && ($write['fields']['status'] ?? null) === 6 && !empty($write['verified_by_readback']))) === 1,
-    'A legacy recovered alert must close only its verified historical ticket.'
+    count($legacyCloseWrites) === 1
+        && (int) ($legacyCloseWrites[0]['fields']['status'] ?? 0) === 6
+        && !empty($legacyCloseWrites[0]['verified_by_readback']),
+    'A legacy recovered alert must close only its verified historical ticket; writes=' . json_encode($result['writes'] ?? [])
 );
 $canonState = app_glpi_consumable_alert_state($db, 5, app_glpi_consumable_alert_key($legacySupply));
 alert_check(is_array($canonState) && (int) $canonState['is_low'] === 0, 'Correcting class-4 direction must clear the false active-alert state without deleting its ticket.');
