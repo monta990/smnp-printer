@@ -128,6 +128,10 @@ Las automatizaciones son opcionales y están desactivadas por defecto. Se evalú
 - Cada impresora tiene en el listado principal una casilla independiente para permitir o impedir la creación automática de tickets por consumibles. Está activada por defecto, incluidas las impresoras ya registradas al actualizar la aplicación.
 - Desactivar la casilla no detiene SNMP ni la sincronización de contador, PrinterLog o niveles de consumibles en GLPI. El sistema sigue registrando el estado del consumible y su recuperación, pero no crea nuevos tickets para esa impresora. Si se vuelve a activar mientras el consumible continúa bajo el umbral, se puede generar el ticket del episodio vigente. La preferencia se vuelve a leer desde SQLite al comenzar cada impresora, por lo que un cambio durante una sincronización global o programada se respeta en las impresoras que aún no inician.
 - Si una asociación falla después de crear el ticket, se puede reintentar el vínculo sin crear otro ticket.
+- Cuando el consumible cruza el nivel de recuperación, se cierra el ticket de ese episodio mediante GLPI REST V1. El cierre solo se inicia en la transición de alerta activa a recuperada; las alertas que ya estaban recuperadas antes de instalar 1.1.62 no se cierran retroactivamente.
+- El estado 6 de GLPI se confirma mediante una lectura posterior. Los tickets en estado 5 se muestran como **resueltos**, no como cerrados. Si el cierre queda pendiente, la aplicación lo reintenta en la siguiente sincronización y lo muestra como advertencia.
+- Después de confirmar el cierre, las sincronizaciones saludables no vuelven a enviar el cierre. Si un técnico reabre manualmente el ticket, SMNP Printer respeta esa reapertura.
+- Si una impresora local cambia a otro activo GLPI, la referencia al ticket del activo anterior se descarta; nunca se cierra ni se asocia a la nueva impresora un ticket de otro activo.
 
 **Alertas de impresoras sin respuesta SNMP**
 

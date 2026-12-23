@@ -4,6 +4,18 @@ Este archivo registra las modificaciones por versión, de la más reciente a la 
 
 **Estado vigente en 1.1.61:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
 
+**Estado vigente en 1.1.63:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.63 - 2026-12-23
+
+- El cierre automático solo se ejecuta en la transición de alerta activa (consumible bajo el umbral) a recuperación, o cuando una relación/cierre quedó explícitamente pendiente. Las filas ya recuperadas por 1.1.61 no se cierran retroactivamente.
+- Después de un cierre confirmado no se vuelve a enviar un PUT en sincronizaciones saludables posteriores; si un técnico reabre el ticket, SMNP Printer respeta esa decisión. Los pendientes de relación o cierre sí se reintentan en la siguiente sincronización.
+- Los tickets en estado GLPI 5 se informan como resueltos y los de estado 6 como cerrados. Tras una excepción o respuesta ambigua al PUT, se consulta el ticket para saber si GLPI alcanzó a confirmar el estado 6.
+- Si cambia la asociación de una impresora local a otro activo GLPI, se elimina la referencia al ticket del activo anterior y no se intenta cerrar ni volver a vincular ese ticket.
+- Los estados `recovered_link_pending` y `recovered_ticket_close_pending` se muestran como advertencias en el diagnóstico.
+- Se añadieron pruebas de reapertura manual, filas recuperadas heredadas, cambio de activo, reintento tras rechazo, lectura posterior sin estado 6, PUT ambiguo y distinción entre resuelto y cerrado.
+- Versión de aplicación: 1.1.63; esquema SQLite: 14 (sin migración).
+
 ## 1.1.62 - 2026-12-23
 
 - Al recuperarse un consumible por encima de la histéresis (por ejemplo, al sustituir el tóner o la pieza que originó la alerta), se cierra el ticket GLPI registrado para ese episodio.

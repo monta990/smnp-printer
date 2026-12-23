@@ -6663,60 +6663,94 @@ function app_glpi_close_recovered_consumable_ticket(
     callable $request,
     string $base,
     array $headers,
-    int $ticketId
+    int $ticketId,
+    ?array $ticketResponse = null
 ): array {
     if ($ticketId < 1) {
         return ['success' => false, 'status' => 'invalid_ticket', 'message' => 'ID de ticket inválido.'];
     }
 
-    try {
-        $beforeResponse = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
-    } catch (Throwable $exception) {
-        return ['success' => false, 'status' => 'close_pending', 'message' => 'No se pudo consultar el ticket #' . $ticketId . ' antes de cerrarlo: ' . $exception->getMessage()];
+    if ($ticketResponse === null) {
+        try {
+            $ticketResponse = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
+        } catch (Throwable $exception) {
+            return ['success' => false, 'status' => 'close_pending', 'message' => 'No se pudo consultar el ticket #' . $ticketId . ' antes de cerrarlo: ' . $exception->getMessage()];
+        }
     }
-    if ((int) ($beforeResponse['status'] ?? 0) < 200 || (int) ($beforeResponse['status'] ?? 0) >= 300) {
-        return ['success' => false, 'status' => 'close_pending', 'message' => 'No se pudo consultar el ticket #' . $ticketId . ' antes de cerrarlo: ' . app_glpi_safe_message($beforeResponse)];
+    if ((int) ($ticketResponse['status'] ?? 0) < 200 || (int) ($ticketResponse['status'] ?? 0) >= 300) {
+        return ['success' => false, 'status' => 'close_pending', 'message' => 'No se pudo consultar el ticket #' . $ticketId . ' antes de cerrarlo: ' . app_glpi_safe_message($ticketResponse)];
     }
-    $before = app_glpi_sync_item_payload($beforeResponse['json'] ?? null);
+
+    $before = app_glpi_sync_item_payload($ticketResponse['json'] ?? null);
     $beforeStatus = filter_var($before['status'] ?? null, FILTER_VALIDATE_INT);
     if ($beforeStatus === false || $beforeStatus === null) {
         return ['success' => false, 'status' => 'close_pending', 'message' => 'GLPI no devolvió un estado válido para el ticket #' . $ticketId . '.'];
     }
-    if (in_array((int) $beforeStatus, [5, 6], true)) {
-        return ['success' => true, 'status' => 'already_terminal', 'message' => 'El ticket #' . $ticketId . ' ya estaba resuelto o cerrado.'];
+    if ((int) $beforeStatus === 5) {
+        return ['success' => true, 'status' => 'already_solved', 'message' => 'El ticket #' . $ticketId . ' ya estaba resuelto (estado 5); no se modificó.'];
+    }
+    if ((int) $beforeStatus === 6) {
+        return ['success' => true, 'status' => 'already_closed', 'message' => 'El ticket #' . $ticketId . ' ya estaba cerrado (estado 6); no se modificó.'];
     }
 
-    // Only the ticket persisted for this exact printer/consumable episode
-    // reaches this helper, after the reported consumable has recovered.
+    // Only a transition to recovered or a persisted pending state reaches this
+    // helper. The exact Item_Ticket association is verified by the caller first.
     $body = json_encode(['input' => ['id' => $ticketId, 'status' => 6]], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $updateError = '';
     try {
         $update = $request($base . '/Ticket/' . $ticketId, 'PUT', $headers, $body);
+        if (!app_glpi_sync_response_ok($update)) {
+            $updateError = 'GLPI no aceptó el cierre del ticket #' . $ticketId . ': ' . app_glpi_safe_message($update);
+        }
     } catch (Throwable $exception) {
-        return ['success' => false, 'status' => 'close_pending', 'message' => 'No se pudo confirmar el cierre del ticket #' . $ticketId . ': ' . $exception->getMessage()];
-    }
-    if (!app_glpi_sync_response_ok($update)) {
-        return ['success' => false, 'status' => 'close_pending', 'message' => 'GLPI no aceptó el cierre del ticket #' . $ticketId . ': ' . app_glpi_safe_message($update)];
+        // GLPI may have committed the PUT before the transport failed.
+        $updateError = 'La solicitud de cierre del ticket #' . $ticketId . ' terminó con un error de transporte: ' . $exception->getMessage();
     }
 
+    // Always read after an attempted PUT, including rejected/ambiguous responses.
     try {
         $afterResponse = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
     } catch (Throwable $exception) {
-        return ['success' => false, 'status' => 'close_unverified', 'message' => 'GLPI aceptó el cierre del ticket #' . $ticketId . ', pero no fue posible verificarlo: ' . $exception->getMessage()];
+        return [
+            'success' => false,
+            'status' => 'close_unverified',
+            'message' => ($updateError !== '' ? $updateError . ' ' : 'GLPI recibió la solicitud de cierre. ')
+                . 'No se pudo verificar el estado final del ticket #' . $ticketId . ': ' . $exception->getMessage(),
+        ];
     }
     if ((int) ($afterResponse['status'] ?? 0) < 200 || (int) ($afterResponse['status'] ?? 0) >= 300) {
-        return ['success' => false, 'status' => 'close_unverified', 'message' => 'GLPI aceptó el cierre del ticket #' . $ticketId . ', pero la lectura posterior falló: ' . app_glpi_safe_message($afterResponse)];
+        return [
+            'success' => false,
+            'status' => 'close_unverified',
+            'message' => ($updateError !== '' ? $updateError . ' ' : 'GLPI recibió la solicitud de cierre. ')
+                . 'La lectura posterior del ticket #' . $ticketId . ' falló: ' . app_glpi_safe_message($afterResponse),
+        ];
     }
+
     $after = app_glpi_sync_item_payload($afterResponse['json'] ?? null);
     $afterStatus = filter_var($after['status'] ?? null, FILTER_VALIDATE_INT);
-    if ($afterStatus === false || $afterStatus === null || (int) $afterStatus !== 6) {
-        return ['success' => false, 'status' => 'close_unverified', 'message' => 'GLPI no confirmó el estado cerrado del ticket #' . $ticketId . '.'];
+    if ($afterStatus !== false && $afterStatus !== null && (int) $afterStatus === 6) {
+        return [
+            'success' => true,
+            'status' => 'closed_verified',
+            'message' => 'El ticket #' . $ticketId . ' quedó cerrado (estado 6) y se verificó mediante GET.'
+                . ($updateError !== '' ? ' La lectura posterior confirmó el resultado pese al error de la solicitud inicial.' : ''),
+            'write' => ['method' => 'PUT', 'resource' => 'Ticket/' . $ticketId, 'fields' => ['status' => 6], 'verified_by_readback' => true],
+        ];
+    }
+    if ($afterStatus !== false && $afterStatus !== null && (int) $afterStatus === 5) {
+        return [
+            'success' => true,
+            'status' => 'already_solved',
+            'message' => 'El ticket #' . $ticketId . ' está resuelto (estado 5), pero GLPI no confirmó el cierre (estado 6).',
+        ];
     }
 
     return [
-        'success' => true,
-        'status' => 'closed_verified',
-        'message' => 'El ticket #' . $ticketId . ' se cerró y verificó mediante GET.',
-        'write' => ['method' => 'PUT', 'resource' => 'Ticket/' . $ticketId, 'fields' => ['status' => 6], 'verified_by_readback' => true],
+        'success' => false,
+        'status' => 'close_pending',
+        'message' => ($updateError !== '' ? $updateError . ' ' : 'GLPI no confirmó el cierre. ')
+            . 'La lectura posterior no confirmó el estado 6 del ticket #' . $ticketId . '; se reintentará en la siguiente sincronización.',
     ];
 }
 
@@ -6841,6 +6875,7 @@ function app_glpi_process_consumable_alerts(
         $recoveredAt = is_array($existing) ? (($existing['recovered_at'] ?? null) !== null ? (string) $existing['recovered_at'] : null) : null;
         $lastError = '';
         $status = (string) ($existing['status'] ?? 'normal');
+        $ticketReadForRecovery = null;
 
         // Migration 013 leaves older rows unbound. Adopt them only after the
         // prior ticket itself and its exact Printer relation are verified.
@@ -6848,24 +6883,40 @@ function app_glpi_process_consumable_alerts(
             if ($ticketId !== null) {
                 try {
                     $ticketRead = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
+                    $ticketReadForRecovery = $ticketRead;
                     $ticketHttp = (int) ($ticketRead['status'] ?? 0);
                     if ($ticketHttp >= 200 && $ticketHttp < 300) {
-                        $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
-                        if ($link['success']) {
-                            $ticketLinked = true;
+                        $legacyTicketPayload = app_glpi_sync_item_payload($ticketRead['json'] ?? null);
+                        $legacyTicketStatus = filter_var($legacyTicketPayload['status'] ?? null, FILTER_VALIDATE_INT);
+                        if ($legacyTicketStatus !== false && $legacyTicketStatus !== null
+                            && in_array((int) $legacyTicketStatus, [5, 6], true)) {
+                            // A solved/closed legacy ticket is terminal. Do not try
+                            // to repair its relation or count a foreign link as failure.
                             $existing['glpi_printer_id'] = $glpiPrinterId;
-                            $status = 'legacy_episode_adopted';
-                            if (!empty($link['created'])) $writes[] = [
-                                'method' => 'POST', 'resource' => 'Item_Ticket',
-                                'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
-                                'verified_by_readback' => true,
-                            ];
-                        } else {
-                            // A relation to another asset or an inconclusive read
-                            // must not trigger a second Ticket POST or cross-link.
-                            $lastError = $link['message'];
+                            $status = (int) $legacyTicketStatus === 5 ? 'legacy_ticket_solved' : 'legacy_ticket_closed';
+                            $ticketLinked = false;
+                        } elseif ($legacyTicketStatus === false || $legacyTicketStatus === null) {
+                            $lastError = 'GLPI no devolvió un estado válido para el ticket heredado #' . $ticketId . '.';
                             $existing['status'] = 'legacy_episode_unresolved';
                             $existing['last_error'] = $lastError;
+                        } else {
+                            $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                            if ($link['success']) {
+                                $ticketLinked = true;
+                                $existing['glpi_printer_id'] = $glpiPrinterId;
+                                $status = 'legacy_episode_adopted';
+                                if (!empty($link['created'])) $writes[] = [
+                                    'method' => 'POST', 'resource' => 'Item_Ticket',
+                                    'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
+                                    'verified_by_readback' => true,
+                                ];
+                            } else {
+                                // A relation to another asset or an inconclusive read
+                                // must not trigger a cross-link or a second Ticket POST.
+                                $lastError = $link['message'];
+                                $existing['status'] = 'legacy_episode_unresolved';
+                                $existing['last_error'] = $lastError;
+                            }
                         }
                     } elseif ($ticketHttp === 404) {
                         $ticketId = null;
@@ -6898,86 +6949,136 @@ function app_glpi_process_consumable_alerts(
             $legacyUnbound = false;
         }
 
-        // Track explicit invalidation as soon as GLPI confirms a terminal prior ticket.
-        // This flag is carried to either the disabled-state write or the new creating marker.
-        $clearPreviousTicket = false;
+        // Clear a previous ticket inherited from another GLPI asset. This flag
+        // is also set later when GLPI confirms the previous ticket is terminal.
+        $clearPreviousTicket = $knownAssetMismatch;
 
         // Keep trigger and recovery disjoint even when the configured trigger is 100%.
         $hasRecovered = $percentage > $supplyThreshold && $percentage >= $supplyRecoveryThreshold;
         $hasNotReachedThreshold = $percentage > $supplyThreshold;
 
+        // Close only on the active-low -> recovered transition, or retry an
+        // incomplete link/close from that transition. Rows already marked
+        // recovered by 1.1.61 are deliberately not closed retroactively.
+        $closeDue = $wasLow || in_array($status, ['recovered_link_pending', 'recovered_ticket_close_pending'], true);
+
         if ($hasRecovered) {
-            // Verify even older ticket links that were marked successful by a
-            // prior build based only on the POST status. Repair a missing relation
-            // without duplicating it, then retain the recovered alert episode.
             $ticketMissing = false;
-            $ticketCloseStatus = 'no_ticket';
-            if ($ticketId !== null) {
+            $ticketCloseStatus = 'not_due';
+
+            if ($ticketId !== null && $closeDue) {
                 try {
-                    $ticketRead = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
+                    // Reuse the legacy-adoption read when present. Read Ticket
+                    // before Item_Ticket so terminal tickets never fail because
+                    // of an unrelated or historical asset association.
+                    $ticketRead = $ticketReadForRecovery;
+                    if ($ticketRead === null) {
+                        $ticketRead = $request($base . '/Ticket/' . $ticketId, 'GET', $headers);
+                    }
                     $ticketHttp = (int) ($ticketRead['status'] ?? 0);
                     if ($ticketHttp === 404) {
                         $ticketMissing = true;
                         $ticketId = null;
                         $ticketLinked = false;
                     } elseif ($ticketHttp >= 200 && $ticketHttp < 300) {
-                        $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
-                        $ticketLinked = $link['success'];
-                        if ($ticketLinked) {
-                            $lastError = '';
-                            if (!empty($link['created'])) $writes[] = ['method' => 'POST', 'resource' => 'Item_Ticket',
-                                'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId], 'verified_by_readback' => true];
-
-                            // The measured supply crossed the recovery hysteresis:
-                            // close this tracked request only after its Printer link is verified.
-                            $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
-                            $ticketCloseStatus = (string) ($close['status'] ?? 'close_pending');
-                            if (!empty($close['success'])) {
-                                if (isset($close['write'])) $writes[] = $close['write'];
+                        $ticketPayload = app_glpi_sync_item_payload($ticketRead['json'] ?? null);
+                        $ticketState = filter_var($ticketPayload['status'] ?? null, FILTER_VALIDATE_INT);
+                        if ($ticketState !== false && $ticketState !== null && (int) $ticketState === 5) {
+                            $ticketCloseStatus = 'already_solved';
+                        } elseif ($ticketState !== false && $ticketState !== null && (int) $ticketState === 6) {
+                            $ticketCloseStatus = 'already_closed';
+                        } elseif ($ticketState === false || $ticketState === null) {
+                            $ticketCloseStatus = 'close_pending';
+                            $lastError = 'GLPI no devolvió un estado válido para el ticket #' . $ticketId . '.';
+                            $failures++;
+                        } else {
+                            $link = app_glpi_attach_consumable_ticket($request, $base, $headers, $ticketId, $glpiPrinterId);
+                            $ticketLinked = !empty($link['success']);
+                            if ($ticketLinked) {
                                 $lastError = '';
+                                if (!empty($link['created'])) {
+                                    $writes[] = [
+                                        'method' => 'POST',
+                                        'resource' => 'Item_Ticket',
+                                        'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
+                                        'verified_by_readback' => true,
+                                    ];
+                                }
+                                $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId, $ticketRead);
+                                $ticketCloseStatus = (string) ($close['status'] ?? 'close_pending');
+                                if (!empty($close['success'])) {
+                                    if (isset($close['write'])) $writes[] = $close['write'];
+                                    $lastError = '';
+                                } else {
+                                    $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket recuperado.');
+                                    $failures++;
+                                }
                             } else {
-                                $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket recuperado.');
+                                $lastError = (string) ($link['message'] ?? 'No se pudo verificar la relación del ticket con la impresora.');
+                                $ticketCloseStatus = 'close_skipped_unlinked';
                                 $failures++;
                             }
-                        } else {
-                            // No close is attempted unless the ticket is still linked
-                            // to the exact printer whose supply recovered.
-                            $lastError = $link['message'];
-                            $ticketCloseStatus = 'close_skipped_unlinked';
-                            $failures++;
                         }
                     } else {
                         $ticketLinked = false;
-                        $lastError = 'No se pudo confirmar el ticket histórico #' . $ticketId . ': ' . app_glpi_safe_message($ticketRead);
+                        $lastError = 'No se pudo consultar el ticket #' . $ticketId . ' antes de cerrarlo: ' . app_glpi_safe_message($ticketRead);
+                        $ticketCloseStatus = 'close_pending';
+                        $failures++;
                     }
                 } catch (Throwable $exception) {
-                    $ticketLinked = false;
-                    $lastError = $exception->getMessage();
+                    $lastError = 'No se pudo completar la verificación/cierre del ticket #' . $ticketId . ': ' . $exception->getMessage();
+                    $ticketCloseStatus = 'close_pending';
+                    $failures++;
                 }
             }
 
-            $recoveryStatus = $ticketMissing ? 'recovered_ticket_missing'
-                : ($ticketId === null ? 'recovered'
-                    : ($ticketLinked
-                        ? (in_array($ticketCloseStatus, ['closed_verified', 'already_terminal'], true) ? 'recovered_ticket_closed' : 'recovered_ticket_close_pending')
-                        : 'recovered_link_pending'));
+            if ($ticketMissing) {
+                $recoveryStatus = 'recovered_ticket_missing';
+            } elseif ($ticketId === null) {
+                $recoveryStatus = 'recovered';
+            } elseif (!$closeDue) {
+                // Preserve the previous event result, but never send another PUT
+                // if a technician later reopens a ticket closed by this episode.
+                $recoveryStatus = in_array($status, ['recovered_ticket_closed', 'recovered_ticket_solved'], true)
+                    ? $status
+                    : 'recovered';
+            } elseif ($ticketCloseStatus === 'closed_verified' || $ticketCloseStatus === 'already_closed') {
+                $recoveryStatus = 'recovered_ticket_closed';
+            } elseif ($ticketCloseStatus === 'already_solved') {
+                $recoveryStatus = 'recovered_ticket_solved';
+            } elseif ($ticketCloseStatus === 'close_skipped_unlinked') {
+                $recoveryStatus = 'recovered_link_pending';
+            } else {
+                $recoveryStatus = 'recovered_ticket_close_pending';
+            }
+
             $recoveryMessage = 'El nivel se recuperó a ' . $percentage . ' %; la alerta quedó rearmada.';
             if ($ticketMissing) {
-                $recoveryMessage .= ' El ticket anterior ya no existe o no puede reasignarse de forma segura; se limpió su referencia local sin fallar la sincronización.';
-            } elseif ($ticketId !== null && !$ticketLinked) {
-                $recoveryMessage .= ' El ticket no se cerró porque no se pudo verificar su relación con esta impresora: ' . $lastError;
-            } elseif ($ticketId !== null && in_array($ticketCloseStatus, ['closed_verified', 'already_terminal'], true)) {
+                $recoveryMessage .= ' El ticket anterior ya no existe; se limpió su referencia local.';
+            } elseif ($ticketId !== null && !$closeDue) {
+                if ($status === 'recovered_ticket_closed') {
+                    $recoveryMessage .= ' El cierre se había confirmado en la recuperación anterior; no se vuelve a cerrar si un técnico lo reabre.';
+                } elseif ($status === 'recovered_ticket_solved') {
+                    $recoveryMessage .= ' El ticket ya estaba resuelto; no se repite ninguna modificación.';
+                } else {
+                    $recoveryMessage .= ' El registro ya estaba recuperado antes de esta versión; no se inicia un cierre retroactivo.';
+                }
+            } elseif ($ticketId !== null && $ticketCloseStatus === 'already_solved') {
+                $recoveryMessage .= ' El ticket ya estaba resuelto (estado 5); no se presenta como cerrado.';
+            } elseif ($ticketId !== null && in_array($ticketCloseStatus, ['closed_verified', 'already_closed'], true)) {
                 $recoveryMessage .= $ticketCloseStatus === 'closed_verified'
-                    ? ' El ticket se cerró y su estado quedó verificado mediante GET.'
-                    : ' El ticket ya estaba resuelto o cerrado; se verificó su estado mediante GET.';
-            } elseif ($ticketId !== null) {
+                    ? ' El ticket se cerró y su estado 6 quedó verificado mediante GET.'
+                    : ' El ticket ya estaba cerrado (estado 6); no fue necesario modificarlo.';
+            } elseif ($ticketId !== null && !$ticketLinked) {
+                $recoveryMessage .= ' El cierre queda pendiente porque no se pudo verificar la relación exacta con esta impresora: ' . $lastError;
+            } elseif ($ticketId !== null && $closeDue) {
                 $recoveryMessage .= ' El cierre del ticket está pendiente de confirmación: ' . $lastError;
             }
 
             $persistAlertState(
                 $db, $localPrinterId, $key, $name, (int) $percentage, $supplyThreshold,
                 false, $ticketId, $ticketLinked, $recoveryStatus, $lastError, $triggeredAt,
-                $wasLow ? $now : $recoveredAt, $ticketMissing
+                $wasLow ? $now : $recoveredAt, $ticketMissing || $clearPreviousTicket
             );
             $results[] = [
                 'consumable' => $name,
@@ -7009,7 +7110,11 @@ function app_glpi_process_consumable_alerts(
         // an older alert row still says is_low=1 after a recovery/re-arm sequence.
         $terminalTicketStatus = null;
         $shouldVerifyPreviousTicket = $ticketId !== null && (
-            !$wasLow || in_array($status, ['recovered', 'recovered_link_pending', 'recovered_ticket_missing', 'ticket_creation_disabled'], true)
+            !$wasLow || in_array($status, [
+                'recovered', 'recovered_link_pending', 'recovered_ticket_close_pending',
+                'recovered_ticket_closed', 'recovered_ticket_solved',
+                'recovered_ticket_missing', 'ticket_creation_disabled',
+            ], true)
         );
         if ($shouldVerifyPreviousTicket) {
             try {
@@ -8348,7 +8453,12 @@ function app_sync_glpi_printer(array $config, array $snmpResult, ?callable $http
                     );
                     foreach ($consumableAlertResults as $alertResult) {
                         $alertStatus = (string) ($alertResult['status'] ?? 'unknown');
-                        $alertWarning = in_array($alertStatus, ['creation_failed', 'creation_rejected_retryable', 'creation_uncertain', 'creation_id_missing', 'creation_not_verified', 'created_link_pending', 'existing_ticket_link_pending'], true);
+                        $alertWarning = in_array($alertStatus, [
+                            'creation_failed', 'creation_rejected_retryable', 'creation_uncertain',
+                            'creation_id_missing', 'creation_not_verified', 'created_link_pending',
+                            'existing_ticket_link_pending', 'recovered_link_pending',
+                            'recovered_ticket_close_pending',
+                        ], true);
                         $ticketLabel = (int) ($alertResult['ticket_id'] ?? 0) > 0
                             ? 'Ticket #' . (int) $alertResult['ticket_id'] . ' · '
                             : '';

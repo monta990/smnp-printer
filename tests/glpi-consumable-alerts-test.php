@@ -89,8 +89,11 @@ $ticketStatus = 2;
 $nextTicketId = 100;
 $linkShouldFail = false;
 $ticketShouldFail = false;
+$ticketPutShouldFail = false;
+$ticketPutAfterStatus = null;
+$ticketPutThrowsAfterApply = false;
 $requestLog = [];
-$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$requestLog): array {
+$transport = static function (string $url, string $method, array $headers = [], ?string $body = null) use (&$ticketCreates, &$ticketDescriptions, &$ticketDescriptionsByName, &$expectedTicketPercentage, &$expectedTicketThreshold, &$itemTicketCreates, &$itemTicketAttempts, &$itemTicketRelations, &$ticketStatus, &$nextTicketId, &$linkShouldFail, &$ticketShouldFail, &$ticketPutShouldFail, &$ticketPutAfterStatus, &$ticketPutThrowsAfterApply, &$requestLog): array {
     $requestLog[] = ['method' => $method, 'url' => $url];
     if ($method === 'GET' && preg_match('~/Ticket/(\\d+)/Item_Ticket/~', $url, $matches) === 1) {
         $ticketId = (int) $matches[1];
@@ -143,11 +146,21 @@ $transport = static function (string $url, string $method, array $headers = [], 
         $itemTicketRelations[] = $input;
         return ['status' => 201, 'body' => json_encode(['id' => $itemTicketCreates]), 'json' => ['id' => $itemTicketCreates]];
     }
-    if ($method === 'PUT' && preg_match('~/Ticket/(\d+)$~', $url, $ticketMatch)) {
+    if ($method === 'PUT' && preg_match('~/Ticket/(\\d+)$~', $url, $ticketMatch)) {
         $payload = json_decode((string) $body, true);
         alert_check((int) ($payload['input']['id'] ?? 0) === (int) $ticketMatch[1], 'Ticket close must update only the tracked ticket ID.');
         alert_check((int) ($payload['input']['status'] ?? 0) === 6, 'Recovered consumable ticket must be moved to GLPI closed status 6.');
-        $ticketStatus = 6;
+        if ($ticketPutShouldFail) {
+            $ticketPutShouldFail = false;
+            return ['status' => 403, 'body' => '{"message":"Forbidden"}', 'json' => ['message' => 'Forbidden']];
+        }
+        if ($ticketPutThrowsAfterApply) {
+            $ticketPutThrowsAfterApply = false;
+            $ticketStatus = 6;
+            throw new RuntimeException('Simulated connection loss after GLPI committed the PUT.');
+        }
+        $ticketStatus = $ticketPutAfterStatus ?? 6;
+        $ticketPutAfterStatus = null;
         return ['status' => 200, 'body' => '{"id":' . (int) $ticketMatch[1] . '}', 'json' => ['id' => (int) $ticketMatch[1]]];
     }
     if ($method === 'GET' && preg_match('~/Ticket/(\d+)$~', $url)) {
@@ -215,11 +228,108 @@ $closeWrite = array_values(array_filter(
 alert_check(count($closeWrite) === 1, 'The verified ticket close must be included in the sync write report.');
 alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'Recovery result must report the closed ticket state.');
 
-// A second healthy sync must not repeat the ticket close.
+// A technician may reopen a ticket after the automatic close. A later healthy
+// sync must not issue another PUT or silently override that human decision.
+$ticketStatus = 2;
 $requestLog = [];
 $result = app_glpi_process_consumable_alerts($db, $config, $supply(99), $printerData, $sourcePrinter, 1, 55, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 $repeatCloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
-alert_check($repeatCloseCalls === [], 'Repeated healthy syncs must not issue a second close operation.');
+$repeatTicketReads = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'GET' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+alert_check($repeatCloseCalls === [], 'A reopened ticket must not be closed again on a later healthy sync.');
+alert_check($repeatTicketReads === [], 'A previously recovered episode must not query or modify its ticket on every healthy sync.');
+
+// Existing 1.1.61 rows already marked recovered must never be closed retroactively.
+$recoveredKey = app_glpi_consumable_alert_key($supply(10)[0]);
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 90, 15, false,
+    1770, true, 'recovered', '', gmdate('Y-m-d H:i:s'), gmdate('Y-m-d H:i:s'), false, 56
+);
+$ticketStatus = 2;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(90), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$retroactivePuts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+$retroactiveReads = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'GET' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+alert_check($retroactivePuts === [] && $retroactiveReads === [], 'A 1.1.61 recovered row must not trigger retroactive ticket closure or ticket polling.');
+
+// A changed GLPI asset must not inherit a previous asset's ticket ID or association.
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 90, 15, false,
+    1771, true, 'recovered', '', gmdate('Y-m-d H:i:s'), gmdate('Y-m-d H:i:s'), false, 55
+);
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(90), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$mismatchPuts = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+$mismatchLinks = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'POST' && str_ends_with($call['url'], '/Item_Ticket/')));
+$mismatchState = app_glpi_consumable_alert_state($db, 2, $recoveredKey);
+alert_check($mismatchPuts === [] && $mismatchLinks === [], 'A new GLPI asset mapping must not close or relink the previous asset ticket.');
+alert_check(is_array($mismatchState) && (int) ($mismatchState['glpi_printer_id'] ?? 0) === 56 && empty($mismatchState['glpi_ticket_id']), 'Asset mismatch recovery must clear the old ticket ID and bind the new GLPI asset.');
+
+// A failed close is persisted and retried on the next ordinary healthy sync.
+$retryTicketId = 1772;
+$itemTicketRelations[] = ['tickets_id' => $retryTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
+    $retryTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
+);
+$ticketStatus = 2;
+$ticketPutShouldFail = true;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$pendingState = app_glpi_consumable_alert_state($db, 2, $recoveredKey);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_close_pending', 'A rejected close must be reported as pending.');
+alert_check(is_array($pendingState) && ($pendingState['status'] ?? '') === 'recovered_ticket_close_pending', 'A rejected close must persist the retryable pending state.');
+alert_check((int) ($result['failures'] ?? 0) === 1, 'A failed close due on the recovery transition must count as a failure.');
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(35), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A later healthy sync must retry and complete a pending ticket close.');
+$retryCloseCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+alert_check(count($retryCloseCalls) === 1, 'A pending close must be retried exactly once on the next sync.');
+
+// A successful PUT response is not enough: a GET that still reports an open
+// ticket must leave a pending state that can be retried.
+$verifyTicketId = 1773;
+$itemTicketRelations[] = ['tickets_id' => $verifyTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
+    $verifyTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
+);
+$ticketStatus = 2;
+$ticketPutAfterStatus = 2;
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_close_pending', 'A read-back that does not show status 6 must remain pending.');
+$ticketPutAfterStatus = null;
+$ticketStatus = 2;
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(35), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A close whose first read-back failed must be retryable and eventually verified.');
+
+// A transport exception may happen after GLPI committed the PUT; read-back must
+// discover the closed status and avoid a false failed-sync result.
+$ambiguousTicketId = 1774;
+$itemTicketRelations[] = ['tickets_id' => $ambiguousTicketId, 'itemtype' => 'Printer', 'items_id' => 56];
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
+    $ambiguousTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
+);
+$ticketStatus = 2;
+$ticketPutThrowsAfterApply = true;
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A PUT transport exception followed by GET status 6 must be reported as a verified close.');
+alert_check((int) ($result['failures'] ?? 0) === 0, 'A PUT committed remotely before a transport exception must not remain a failed sync.');
+
+// A solved ticket (5) is not reported as closed (6), and a foreign relation on
+// an already terminal ticket must not create a recurring failure.
+$solvedTicketId = 1775;
+$itemTicketRelations[] = ['tickets_id' => $solvedTicketId, 'itemtype' => 'Printer', 'items_id' => 999];
+app_glpi_store_consumable_alert_state(
+    $db, 2, $recoveredKey, 'Black Toner Cartridge', 10, 15, true,
+    $solvedTicketId, true, 'created_linked', '', gmdate('Y-m-d H:i:s'), null, false, 56
+);
+$ticketStatus = 5;
+$requestLog = [];
+$result = app_glpi_process_consumable_alerts($db, $config, $supply(30), $printerData, $printerTwo, 2, 56, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
+$solvedPutCalls = array_values(array_filter($requestLog, static fn (array $call): bool => $call['method'] === 'PUT' && preg_match('~/Ticket/\\d+$~', $call['url']) === 1));
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_solved', 'A status-5 ticket must be classified as solved, not closed.');
+alert_check($solvedPutCalls === [] && (int) ($result['failures'] ?? 0) === 0, 'An already solved ticket must not be modified or fail because of an unrelated Item_Ticket link.');
 
 // If the prior ticket is still open, reuse it rather than opening another one.
 $ticketStatus = 2;
@@ -283,8 +393,9 @@ alert_check($class4Results !== [], 'The class-four waste-toner consumable must b
 alert_check(($class4Result['percentage_label'] ?? '') === 'Espacio libre restante', 'Class-4 result must use remaining-space label.');
 alert_check((int) ($class4Result['threshold'] ?? 0) === 15, 'Class-4 receptacle threshold must use the configured 15% remaining value.');
 
+$ticketStatus = 2;
 $result = app_glpi_process_consumable_alerts($db, $config, $wasteSupply(100), $printerData, $printerThree, 3, 57, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
-alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'A 100%-free class-4 receptacle reading must rearm the alert.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A 100%-free class-4 receptacle reading must rearm the alert and close its tracked ticket.');
 alert_check($ticketCreates === 4, 'A healthy 100%-free receptacle must not create another ticket.');
 
 // Simulate an old version's false alert at 100%: the previous build stored

@@ -1,6 +1,17 @@
-# HANDOFF — SMNP Printer 1.1.62
+# HANDOFF — SMNP Printer 1.1.63
 
-## Current handoff — 1.1.62
+## Current handoff — 1.1.63
+
+- Application version: 1.1.63. SQLite schema target remains 14; no migration is required.
+- Automatic consumable-ticket closure runs only on the active-low to recovered transition, or to retry an explicitly persisted `recovered_link_pending` / `recovered_ticket_close_pending` outcome. A row already marked `is_low=0` and `status=recovered` by 1.1.61 is not closed retroactively.
+- Once a close is read-back verified, later healthy syncs do not issue another PUT. A technician reopening a ticket after that verified closure is respected; the application does not close it again for the same recovered episode.
+- The exact native Item_Ticket relation to the mapped GLPI Printer is verified before closing an open ticket. A different GLPI asset mapping clears the old episode's ticket reference and cannot inherit the previous asset's ticket.
+- GLPI status 5 is recorded as solved (`recovered_ticket_solved`); status 6 is recorded as closed (`recovered_ticket_closed`). A transport exception or non-success PUT is reconciled with a GET before being recorded as pending.
+- `recovered_link_pending` and `recovered_ticket_close_pending` are visible warnings and are retried on the next normal synchronization. Failed telemetry is not rolled back by the ticket workflow.
+- Regression coverage includes manual ticket reopen, legacy already-recovered state, GLPI asset remapping, rejected PUT retry, successful PUT with non-6 read-back, ambiguous PUT after remote commit, and status-5 versus status-6 handling.
+- GitHub Actions must pass on the updated PR before deployment. A live GLPI permission/behavior check remains a deployment validation item.
+
+## Previous handoff — 1.1.62
 
 - Application version: 1.1.62. SQLite schema target remains 14; no migration is required.
 - When an automatic consumable alert is recovered above the configured hysteresis, the application closes only the GLPI Ticket ID stored for that local printer/consumable alert episode.
