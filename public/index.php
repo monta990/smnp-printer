@@ -1408,12 +1408,12 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
             <small>Valor inicial: 15 %. Tóner y consumibles que se agotan: alerta en este porcentaje o menos. En receptáculos de residuos, 15 % de espacio libre o menos también genera la alerta.</small>
           </label>
           <label>Umbral de recuperación · vida restante (%)
-            <input type="number" name="glpi_consumable_alert_recovery_threshold" min="<?= $consumableAlertThreshold < 100 ? $consumableAlertThreshold + 1 : 100 ?>" max="100" step="1" value="<?= $consumableAlertRecoveryThreshold ?>">
-            <small>Valor inicial: 25 %. El episodio se rearma y el ticket se cierra al alcanzar este porcentaje o más. Debe ser mayor que el umbral de alerta.</small>
+            <input type="number" name="glpi_consumable_alert_recovery_threshold" min="1" max="100" step="1" value="<?= $consumableAlertRecoveryThreshold ?>">
+            <small>Valor inicial: 25 %. Debe ser mayor que el umbral de alerta y el episodio se rearma al alcanzarlo. Con alerta al 100 %, la recuperación también es 100 %, pero el episodio no puede rearmarse; elige un umbral de alerta inferior.</small>
           </label>
           <label class="check-row"><input type="checkbox" name="glpi_consumable_alerts_enabled" value="1" <?= $consumableAlertsEnabled ? 'checked' : '' ?>> Activar tickets automáticos</label>
         </div>
-        <div class="inline-note warning"><strong>Permisos requeridos:</strong> los tickets automáticos utilizan GLPI REST API V1. El usuario técnico necesita permisos para crear y leer tickets, crear relaciones mediante <code>Item_Ticket</code> y leer el activo <code>Printer</code>.</div>
+        <div class="inline-note warning"><strong>Permisos requeridos:</strong> los tickets automáticos utilizan GLPI REST API V1. El usuario técnico necesita permisos para crear, leer y actualizar tickets (<code>Ticket</code>), crear relaciones mediante <code>Item_Ticket</code> y leer el activo <code>Printer</code>. La aplicación vuelve a leer el ticket inmediatamente antes de cerrarlo; aun así, una modificación concurrente posterior a esa lectura puede competir con el cierre.</div>
         <div class="section-divider"></div>
         <div class="panel-heading"><div><p class="eyebrow">Mesa de ayuda · Disponibilidad</p><h3>Tickets automáticos por impresoras inaccesibles</h3></div><span class="status <?= $unreachableAlertsEnabled ? 'active' : 'neutral' ?>"><?= $unreachableAlertsEnabled ? 'Habilitado' : 'Deshabilitado' ?></span></div>
         <p class="section-description">Cuando una impresora no responda a SNMP en varios intentos consecutivos, se crea una incidencia nativa y se vincula al activo Printer que ya existe en GLPI. No se genera un ticket por un fallo aislado ni cuando la impresora no tiene un perfil SNMP asignado.</p>
