@@ -328,9 +328,13 @@ $itemTicketCountBeforeRecovery = $itemTicketCreates;
 $ticketCountBeforeRecovery = $ticketCreates;
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(100), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
 alert_check($ticketCreates === $ticketCountBeforeRecovery, 'Correcting the class-4 interpretation at 100% remaining must not create another ticket.');
-alert_check(($result['results'][0]['status'] ?? '') === 'recovered', 'A legacy false 100%-full alert must rearm at 100% free space.');
+alert_check(($result['results'][0]['status'] ?? '') === 'recovered_ticket_closed', 'A legacy false 100%-full alert must rearm and close its tracked ticket at 100% free space.');
 alert_check($itemTicketCreates === $itemTicketCountBeforeRecovery + 1, 'Recovery must repair a legacy ticket relation that is missing in GLPI.');
 alert_check(($result['writes'][0]['verified_by_readback'] ?? false) === true, 'A repaired legacy ticket relation must be confirmed by GET.');
+alert_check(
+    count(array_filter($result['writes'] ?? [], static fn (array $write): bool => ($write['resource'] ?? '') === 'Ticket/' . $legacyTicketId && ($write['fields']['status'] ?? null) === 6 && !empty($write['verified_by_readback']))) === 1,
+    'A legacy recovered alert must close only its verified historical ticket.'
+);
 $canonState = app_glpi_consumable_alert_state($db, 5, app_glpi_consumable_alert_key($legacySupply));
 alert_check(is_array($canonState) && (int) $canonState['is_low'] === 0, 'Correcting class-4 direction must clear the false active-alert state without deleting its ticket.');
 $result = app_glpi_process_consumable_alerts($db, $config, $canonWasteSupply(15), $printerData, $canonPrinter, 5, 59, 'https://glpi.test/api.php/v1', ['Session-Token: test'], $transport);
