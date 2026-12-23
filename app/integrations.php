@@ -6860,6 +6860,19 @@ function app_glpi_process_consumable_alerts(
                                 'fields' => ['tickets_id' => $ticketId, 'itemtype' => 'Printer', 'items_id' => $glpiPrinterId],
                                 'verified_by_readback' => true,
                             ];
+
+                            // A legacy unbound alert may already be healthy when
+                            // migrated. Once its exact Printer relation is adopted,
+                            // close the original ticket in this same recovery sync.
+                            if ($hasRecovered) {
+                                $close = app_glpi_close_recovered_consumable_ticket($request, $base, $headers, $ticketId);
+                                if (!empty($close['success'])) {
+                                    if (isset($close['write'])) $writes[] = $close['write'];
+                                } else {
+                                    $lastError = (string) ($close['message'] ?? 'No se pudo cerrar el ticket heredado recuperado.');
+                                    $existing['last_error'] = $lastError;
+                                }
+                            }
                         } else {
                             // A relation to another asset or an inconclusive read
                             // must not trigger a second Ticket POST or cross-link.
