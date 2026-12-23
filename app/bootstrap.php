@@ -7,8 +7,8 @@ declare(strict_types=1);
  */
 
 const APP_NAME = 'SMNP Printer';
-const APP_VERSION = '1.1.67';
-const APP_SCHEMA_TARGET = 14;
+const APP_VERSION = '1.1.68';
+const APP_SCHEMA_TARGET = 15;
 const APP_ENCRYPTION_CONTEXT = 'SMNP Printer settings';
 const APP_ENCRYPTION_CONTEXT_LEGACY = 'Printer IP Manager settings';
 const SESSION_IDLE_TIMEOUT = 1800;

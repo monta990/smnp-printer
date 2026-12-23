@@ -427,6 +427,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $port = filter_var($_POST['profile_port'] ?? '161', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
         $timeout = filter_var($_POST['profile_timeout'] ?? '2', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 30]]);
         $retries = filter_var($_POST['profile_retries'] ?? '1', FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 5]]);
+        $itilCategoryId = filter_var(
+            $_POST['profile_itilcategories_id'] ?? '0',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 0, 'max_range' => 2147483647]]
+        );
         $community = trim((string) ($_POST['profile_community'] ?? ''));
         $securityName = trim((string) ($_POST['profile_security_name'] ?? ''));
         $securityLevel = (string) ($_POST['profile_security_level'] ?? 'noAuthNoPriv');
@@ -455,6 +460,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($port === false || $timeout === false || $retries === false) {
             $errors[] = 'Puerto, timeout o reintentos fuera del rango permitido.';
+        }
+        if ($itilCategoryId === false) {
+            $errors[] = 'El ID de categoría ITIL debe ser un número entero entre 0 y 2147483647.';
         }
         if (strlen($community) > 255) {
             $errors[] = 'La comunidad SNMP no puede superar 255 bytes.';
@@ -536,7 +544,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             auth_protocol = :auth_protocol, auth_passphrase_enc = :auth_passphrase_enc,
                             privacy_protocol = :privacy_protocol, privacy_passphrase_enc = :privacy_passphrase_enc,
                             context_name = :context_name, context_engine_id = :context_engine_id,
-                            updated_at = :updated_at
+                            itilcategories_id = :itilcategories_id, updated_at = :updated_at
                         WHERE id = :id
                     SQL);
                     $statement->execute([
@@ -550,6 +558,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':privacy_passphrase_enc' => $version === '3' && $securityLevel === 'authPriv' ? $privacyPassphraseEnc : null,
                         ':context_name' => $version === '3' ? $contextName : null,
                         ':context_engine_id' => $version === '3' && $contextEngineId !== '' ? $contextEngineId : null,
+                        ':itilcategories_id' => (int) $itilCategoryId,
                         ':updated_at' => $now, ':id' => (int) $profileId,
                     ]);
                     app_flash('success', 'Perfil SNMP actualizado. Las impresoras asignadas utilizarán la configuración nueva.');
@@ -558,11 +567,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         INSERT INTO snmp_profiles (
                             name, version, port, timeout, retries, community_enc, security_name, security_level,
                             auth_protocol, auth_passphrase_enc, privacy_protocol, privacy_passphrase_enc,
-                            context_name, context_engine_id, created_at, updated_at
+                            context_name, context_engine_id, itilcategories_id, created_at, updated_at
                         ) VALUES (
                             :name, :version, :port, :timeout, :retries, :community_enc, :security_name, :security_level,
                             :auth_protocol, :auth_passphrase_enc, :privacy_protocol, :privacy_passphrase_enc,
-                            :context_name, :context_engine_id, :created_at, :updated_at
+                            :context_name, :context_engine_id, :itilcategories_id, :created_at, :updated_at
                         )
                     SQL);
                     $statement->execute([
@@ -576,6 +585,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ':privacy_passphrase_enc' => $version === '3' && $securityLevel === 'authPriv' ? $privacyPassphraseEnc : null,
                         ':context_name' => $version === '3' ? $contextName : null,
                         ':context_engine_id' => $version === '3' && $contextEngineId !== '' ? $contextEngineId : null,
+                        ':itilcategories_id' => (int) $itilCategoryId,
                         ':created_at' => $now, ':updated_at' => $now,
                     ]);
                     app_flash('success', 'Perfil SNMP creado. Ahora puedes asignarlo a una o varias impresoras.');
@@ -1291,6 +1301,11 @@ function render_settings_page(PDO $db, string $token, array $config, ?array $las
               <input type="number" name="profile_retries" min="0" max="5" value="<?= (int) ($editingProfile['retries'] ?? 1) ?>" required>
             </label>
           </div>
+
+          <label>Categoría ITIL para tickets automáticos (ID)
+            <input type="number" name="profile_itilcategories_id" min="0" max="2147483647" step="1" value="<?= (int) ($editingProfile['itilcategories_id'] ?? 0) ?>">
+            <small>Introduce el ID de una categoría existente en GLPI. Se aplica a los tickets de las impresoras que usan este perfil. Usa 0 para dejar la categoría predeterminada de GLPI.</small>
+          </label>
 
           <div class="profile-protocol-fields" data-profile-community <?= $profileVersion === '3' ? 'hidden' : '' ?>>
             <div class="inline-note"><strong>SNMP v1 / v2:</strong> utiliza la comunidad configurada en la impresora. Puedes crear perfiles separados para <code>public</code> y <code>public2</code>.</div>

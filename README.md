@@ -40,7 +40,7 @@ The documented deployment target is **Windows Server, IIS and PHP FastCGI**, wit
 | **GLPI asset synchronization** | Match an existing native Printer asset by verified serial number, with a carefully constrained MAC-to-UUID fallback when the serial is unavailable. |
 | **Counters and history** | Update the current printer counter and native daily PrinterLog records, preserving the meaning and unit of each reported metric. |
 | **Consumables** | Synchronize measurable levels to Printer_CartridgeInfo and optionally look up or create supported cartridge catalogue models and compatibilities. |
-| **Automatic tickets** | Optional consumable-low and SNMP-unreachable alerts using native GLPI Ticket and Item_Ticket resources. |
+| **Automatic tickets** | Optional consumable-low and SNMP-unreachable alerts using native GLPI Ticket and Item_Ticket resources. Tickets inherit responsible user, technician and location from the verified Printer asset, plus an optional ITIL category from the assigned SNMP profile. |
 | **Scheduling** | Run synchronization for one printer, all active printers or through a Windows Task Scheduler worker. |
 | **Auditability** | Keep local diagnostic, synchronization and scheduled-run history in SQLite, with read-back verification for GLPI writes. |
 
@@ -60,6 +60,7 @@ Manual, bulk and scheduled synchronization use the same registered-printer synch
 ### SNMP monitoring
 
 - Create multiple named profiles and assign a profile independently to each printer.
+- Optionally enter the numeric GLPI ITIL category ID on each profile. Printers using that profile inherit the category on automatic tickets; 0 keeps GLPI's default.
 - Use SNMPv1 or SNMPv2c read-only communities, or SNMPv3 with <code>noAuthNoPriv</code>, <code>authNoPriv</code> or <code>authPriv</code>.
 - Query standard Printer-MIB values and supported manufacturer extensions.
 - Display the raw values and OIDs used to interpret counters, supply levels, network interfaces and device identity.
@@ -170,7 +171,7 @@ Use a dedicated GLPI API account with the permissions required by the features y
 | <code>PrinterLog</code> | Read and create/update daily history records. |
 | <code>Printer_CartridgeInfo</code> | Read and create/update consumable properties. |
 | Cartridge catalogue resources | Read access for lookup; create access only when automatic catalogue creation is enabled. |
-| <code>Ticket</code> | Create, read and update when automatic tickets are enabled. |
+| <code>Ticket</code> | Create, read and update when automatic tickets are enabled, including requester/assignee actors, location and ITIL category. |
 | <code>Item_Ticket</code> | Create and verify the printer-to-ticket relation when automatic tickets are enabled. |
 | <code>ITILFollowup</code> | Read ticket follow-up history and create the public recovery note before closing a consumable ticket. |
 

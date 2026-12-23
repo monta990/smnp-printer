@@ -2,7 +2,14 @@
 
 Este archivo registra las modificaciones por versión, de la más reciente a la más antigua. Para conocer el propósito, las funciones actuales, los requisitos y la operación del producto, consulta [README.md](README.md).
 
-**Estado vigente en 1.1.67:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+**Estado vigente en 1.1.68:** integración GLPI REST API V1 exclusivamente; no se incluye ni se requiere un plugin adicional de GLPI. Las referencias a High-Level API V3 y al complemento `smnpprinterapi` en versiones anteriores describen el desarrollo histórico de esas entregas, no forman parte de la arquitectura actual.
+
+## 1.1.68 - 2026-12-23
+
+- Los tickets automáticos de consumibles y pérdida de comunicación toman el solicitante (`Printer.users_id`), técnico asignado (`Printer.users_id_tech`) y ubicación (`Printer.locations_id`) del activo Printer verificado.
+- Cada perfil SNMP permite configurar un ID numérico de categoría ITIL; los tickets de las impresoras asignadas al perfil heredan esa categoría.
+- Los actores se envían mediante las claves nativas de GLPI REST V1 (`_users_id_requester` y `_users_id_assign`). Los campos opcionales ausentes o en cero conservan los valores predeterminados de GLPI.
+- La migración SQLite 015 agrega `snmp_profiles.itilcategories_id` sin modificar perfiles existentes. Se amplían las pruebas de mapeo, validación y compatibilidad de ambos flujos de tickets.
 
 ## 1.1.67 - 2026-12-23
 
